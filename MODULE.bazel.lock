@@ -219,13 +219,11 @@
   "moduleExtensions": {
     "//tools/build_rules:aoc_inputs.bzl%aoc_inputs_ext": {
       "general": {
-        "bzlTransitiveDigest": "D9RdLrIHGOtCixRn61CZ3KGblmG8bZak4Qz8bda3vOQ=",
-        "usagesDigest": "u7phh5Vgdai7bw4fxEX6MfR6QH7ukgOMct58jmf4ZWw=",
+        "bzlTransitiveDigest": "sCsdrolZKAM7R0WoHD1cC7WndXAPSyTdJRchbfDX2xc=",
+        "usagesDigest": "PhLKUI404PGUat/ERXI0NVDD14rw5LldexqqpNnwUqE=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
-        "envVariables": {
-          "AOC_SESSION": null
-        },
+        "envVariables": {},
         "generatedRepoSpecs": {
           "aoc_inputs_2015": {
             "repoRuleId": "@@//tools/build_rules:aoc_inputs.bzl%_aoc_year_inputs",
@@ -549,6 +547,16 @@
                 10,
                 11,
                 12
+              ]
+            }
+          },
+          "aoc_inputs_2026": {
+            "repoRuleId": "@@//tools/build_rules:aoc_inputs.bzl%_aoc_year_inputs",
+            "attributes": {
+              "year": 2026,
+              "days": [
+                1,
+                2
               ]
             }
           }

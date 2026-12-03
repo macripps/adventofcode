@@ -99,6 +99,7 @@ aoc_inputs.year(year = 2022, days = list(range(1, 26)))
 aoc_inputs.year(year = 2023, days = list(range(1, 26)))
 aoc_inputs.year(year = 2024, days = list(range(1, 26)))
 aoc_inputs.year(year = 2025, days = list(range(1, 13)))
+aoc_inputs.year(year = 2026, days = list(range(1, 3)))
 use_repo(
     aoc_inputs,
     "aoc_inputs_2015",
@@ -112,4 +113,5 @@ use_repo(
     "aoc_inputs_2023",
     "aoc_inputs_2024",
     "aoc_inputs_2025",
+    "aoc_inputs_2026",
 )
