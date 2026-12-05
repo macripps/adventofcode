@@ -220,7 +220,7 @@
     "//tools/build_rules:aoc_inputs.bzl%aoc_inputs_ext": {
       "general": {
         "bzlTransitiveDigest": "sCsdrolZKAM7R0WoHD1cC7WndXAPSyTdJRchbfDX2xc=",
-        "usagesDigest": "PhLKUI404PGUat/ERXI0NVDD14rw5LldexqqpNnwUqE=",
+        "usagesDigest": "0VhEby8Ibstfgy/+lmMI/VT7hbTtUWC12YyfRLfXZ38=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
         "envVariables": {},
@@ -345,7 +345,15 @@
                 14,
                 15,
                 16,
-                17
+                17,
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25
               ]
             }
           },
@@ -361,7 +369,24 @@
                 5,
                 6,
                 7,
-                8
+                8,
+                9,
+                10,
+                11,
+                12,
+                13,
+                14,
+                15,
+                16,
+                17,
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25
               ]
             }
           },
@@ -556,7 +581,9 @@
               "year": 2026,
               "days": [
                 1,
-                2
+                2,
+                3,
+                4
               ]
             }
           }

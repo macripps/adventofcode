@@ -31,6 +31,8 @@ scala_library(
     advent_of_code_binary(2026, day)
     for day in [
         1,
-        2
+        2,
+        3,
+        4
     ]
 ]
