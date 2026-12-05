@@ -5,29 +5,14 @@ import com.twitter.inject.app.App
 import io.opentelemetry.api.OpenTelemetry
 import io.opentelemetry.api.common.Attributes
 import io.opentelemetry.context.Context
-import io.opentelemetry.exporter.zipkin.ZipkinSpanExporter
-import io.opentelemetry.sdk.OpenTelemetrySdk
-import io.opentelemetry.sdk.resources.Resource
-import io.opentelemetry.sdk.trace.SdkTracerProvider
-import io.opentelemetry.sdk.trace.`export`.BatchSpanProcessor
-import io.opentelemetry.semconv.resource.attributes.ResourceAttributes
-
-import java.util.concurrent.TimeUnit
 
 object AdventOfCode extends App {
 
   val debug: Flag[Boolean] = flag("debug", false, "enable debug mode")
 
   override def run(): Unit = {
-    val serviceNameResource: Resource = Resource.create(Attributes.of(ResourceAttributes.SERVICE_NAME, "adventofcode"))
-    val tracerProvider: SdkTracerProvider = SdkTracerProvider.builder()
-      .addSpanProcessor(BatchSpanProcessor.builder(ZipkinSpanExporter.builder().build()).build())
-      .setResource(Resource.getDefault.merge(serviceNameResource))
-      .build()
-
-    val telemetry: OpenTelemetry = OpenTelemetrySdk.builder()
-      .setTracerProvider(tracerProvider)
-      .buildAndRegisterGlobal()
+    val otel = Telemetry.init(Attributes.empty())
+    val telemetry: OpenTelemetry = otel.sdk
 
     println("Advent Of Code")
     println("--------------")
@@ -98,7 +83,6 @@ object AdventOfCode extends App {
     compScope.close()
     compSpan.`end`()
 
-    tracerProvider.forceFlush().join(10, TimeUnit.SECONDS)
-    tracerProvider.shutdown()
+    otel.shutdown()
   }
 }

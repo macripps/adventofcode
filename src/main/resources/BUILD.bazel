@@ -1,0 +1,9 @@
+load("@rules_java//java:defs.bzl", "java_library")
+
+# logback.xml at the classpath root, for every runner that depends on //src/main/scala/aoc.
+java_library(
+    name = "logback_config",
+    resources = ["logback.xml"],
+    resource_strip_prefix = "src/main/resources",
+    visibility = ["//visibility:public"],
+)

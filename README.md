@@ -24,6 +24,49 @@ add the new day there once it unlocks.
 | Minimum gap between requests | `AOC_THROTTLE_SECONDS` | 180 |
 | Cache location | `$XDG_CACHE_HOME/aoc_inputs` | `~/.cache/aoc_inputs` |
 
+## Observability
+
+Each run sends traces, metrics and logs over OTLP to a local stack defined in
+[`docker-compose.yaml`](docker-compose.yaml):
+
+```bash
+docker compose up -d
+```
+
+Then open <http://localhost:3000>: the **Advent of Code** dashboard is the home
+page, with run counts, failing tests, execution time per part (latest run and
+across runs), JVM heap and CPU, answers, test results, all logs, and recent and
+failed traces, filterable by year and day.
+
+| Service | Role | Port |
+| --- | --- | --- |
+| OpenTelemetry Collector | Receives OTLP (and Zipkin) and routes each signal | 4317, 4318, 9411 |
+| Tempo | Traces | internal |
+| Prometheus | Metrics (OTLP receiver) | 9090 |
+| Loki | Logs | internal |
+| Grafana | Dashboards and Explore, no login | 3000 |
+
+Grafana's data sources, their links (trace → logs, log line → trace) and
+dashboards are provisioned from
+[`observability/`](observability). Edit a dashboard in the UI, then export its JSON
+over the file in `observability/grafana/dashboards/` to keep the change.
+
+What each run records ([`Telemetry.scala`](src/main/scala/aoc/Telemetry.scala),
+[`NewDay.scala`](src/main/scala/aoc/NewDay.scala)):
+
+- **Traces:** one per run. Under it are `parse_input` and, for each part, a
+  `tests` span with one span per test case (expected and actual values) and an
+  `execute` span. The part span carries the answer, and failures and exceptions
+  mark spans as errors. Use `trace("name") { ... }` in a solution to add spans.
+- **Metrics:** `aoc_part_duration_seconds` and `aoc_part_tests` (passed and
+  failed) for the latest run of each part, plus JVM memory, CPU, GC and threads.
+- **Logs:** everything logged through logback, linked to the active trace.
+
+Every signal is labelled with `aoc.year` and `aoc.day`. If the stack isn't
+running, each run prints a few one-line export errors; set
+`OTEL_SDK_DISABLED=true` to turn telemetry off. Other standard `OTEL_*`
+variables (such as `OTEL_EXPORTER_OTLP_ENDPOINT`) work too.
+
 ## Automation
 
 This repo does follow the automation guidelines on the

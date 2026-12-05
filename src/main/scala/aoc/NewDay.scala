@@ -1,37 +1,40 @@
 package aoc
 
 import com.twitter.inject.app.App
+import com.twitter.util.Duration
 import io.opentelemetry.api.GlobalOpenTelemetry
 import io.opentelemetry.api.common.Attributes
-import io.opentelemetry.exporter.zipkin.ZipkinSpanExporter
-import io.opentelemetry.sdk.OpenTelemetrySdk
-import io.opentelemetry.sdk.resources.Resource
-import io.opentelemetry.sdk.trace.SdkTracerProvider
-import io.opentelemetry.sdk.trace.`export`.BatchSpanProcessor
-import io.opentelemetry.semconv.resource.attributes.ResourceAttributes
+import io.opentelemetry.api.metrics.{DoubleGauge, LongGauge}
+import io.opentelemetry.api.trace.{Span, StatusCode, Tracer}
 
-import java.util.concurrent.TimeUnit
+import scala.util.control.NonFatal
 
 abstract class NewDay(year: Int, day: Int) extends App with AdventDSL {
   val debug = flag("debug", false, "enable debug mode")
   val parts = flag("part", Seq(1,2), "parts to run")
 
   init {
-    val serviceNameResource: Resource = Resource.create(Attributes.of(ResourceAttributes.SERVICE_NAME, "adventofcode"))
-    val tracerProvider: SdkTracerProvider = SdkTracerProvider.builder()
-      .addSpanProcessor(BatchSpanProcessor.builder(ZipkinSpanExporter.builder().build()).build())
-      .setResource(Resource.getDefault.merge(serviceNameResource))
-      .build()
-
+    val telemetry = Telemetry.init(Attributes.of(Telemetry.Year, year.toString, Telemetry.Day, day.toString))
     onExit {
-      tracerProvider.forceFlush().join(10, TimeUnit.SECONDS)
-      tracerProvider.shutdown()
+      telemetry.shutdown()
     }
-
-    OpenTelemetrySdk.builder()
-      .setTracerProvider(tracerProvider)
-      .buildAndRegisterGlobal()
   }
+
+  // The default grace period is too short to flush telemetry in onExit.
+  override def defaultCloseGracePeriod: Duration = Duration.fromSeconds(15)
+
+  // Lazy so they are created after init has registered the SDK.
+  private[this] lazy val tracer: Tracer = GlobalOpenTelemetry.get().getTracer("aoc")
+  private[this] lazy val partDuration: DoubleGauge = GlobalOpenTelemetry.get().getMeter("aoc")
+    .gaugeBuilder("aoc.part.duration")
+    .setUnit("s")
+    .setDescription("Wall-clock time of the latest run of each part's tests and execution")
+    .build()
+  private[this] lazy val testResults: LongGauge = GlobalOpenTelemetry.get().getMeter("aoc")
+    .gaugeBuilder("aoc.part.tests")
+    .ofLongs()
+    .setDescription("Test cases passed and failed in the latest run of each part")
+    .build()
 
   override private[aoc] def runTestCase(part: Int, inputs: Array[String]): Any = {
     parseArgs(Array.empty)
@@ -44,66 +47,103 @@ abstract class NewDay(year: Int, day: Int) extends App with AdventDSL {
         readFileToIterable("day" + day + ".input").toArray
       }
 
-      trace("part_1") {
-        if (executes.contains(1) && parts().contains(1)) {
-          val part1TestsPass = trace("tests") {
-            runTests(1)
-          }
+      runPart(1, input)
+      runPart(2, input)
+    }
+  }
 
-          if (part1TestsPass) {
-            val result1 = trace("execute") {
-              executes(1)(input)
-            }
-            info(String.format("%d.%d.1: %s", year, day, result1.toString))
+  private[this] def runPart(part: Int, input: Array[String]): Unit = {
+    trace(s"part_$part", Attributes.of(Telemetry.Part, Long.box(part.toLong))) {
+      if (executes.contains(part) && parts().contains(part)) {
+        val partSpan = Span.current()
+        val testsPass = phase(part, "tests") {
+          runTests(part)
+        }
+
+        if (testsPass) {
+          val result = phase(part, "execute") {
+            executes(part)(input)
           }
+          partSpan.setAttribute(Telemetry.Answer, result.toString)
+          info(String.format("%d.%d.%d: %s", year, day, part, result.toString))
+        } else {
+          partSpan.setStatus(StatusCode.ERROR, "tests failed")
         }
       }
+    }
+  }
 
-      trace("part_2") {
-        if (executes.contains(2) && parts().contains(2)) {
-          val part2TestsPass = trace("tests") {
-            runTests(2)
-          }
-
-          if (part2TestsPass) {
-            val result2 = trace("execute") {
-              executes(2)(input)
-            }
-            info(String.format("%d.%d.2: %s", year, day, result2.toString))
-          }
-        }
-      }
+  /** Traces one phase of a part and records how long it took. */
+  private[this] def phase[T](part: Int, name: String)(f: => T): T = {
+    val start = System.nanoTime()
+    try {
+      trace(name, Attributes.of(Telemetry.Part, Long.box(part.toLong), Telemetry.Phase, name))(f)
+    } finally {
+      partDuration.set(
+        (System.nanoTime() - start) / 1e9,
+        Attributes.of(Telemetry.Part, Long.box(part.toLong), Telemetry.Phase, name))
     }
   }
 
   private[this] def runTests(part: Int): Boolean = {
     !testCases.contains(part) || {
-      debug.let(true) {
-        testCases(part).zipWithIndex.forall {
-          { e =>
-            val span = GlobalOpenTelemetry.get().getTracer("aoc").spanBuilder(s"testcase_${e._2}").startSpan()
-            val result = executes(part)(e._1._1)
-            val testPass = result == e._1._2
-            info(String.format("%d.%d.%d.T%d: %s/%s: %s", year, day, part, e._2, result, e._1._2, if (testPass) {
-              "✅"
-            } else {
-              "❌"
-            }))
-            span.end()
-            testPass
+      var passed = 0L
+      var failed = 0L
+      try {
+        debug.let(true) {
+          testCases(part).zipWithIndex.forall { case ((inputs, expected), i) =>
+            trace(s"testcase_$i") {
+              val result = executes(part)(inputs)
+              val testPass = result == expected
+              val span = Span.current()
+              span.setAttribute(Telemetry.Expected, String.valueOf(expected))
+              span.setAttribute(Telemetry.Actual, String.valueOf(result))
+              if (testPass) {
+                passed += 1
+              } else {
+                failed += 1
+                span.setStatus(StatusCode.ERROR, "unexpected result")
+              }
+              info(String.format("%d.%d.%d.T%d: %s/%s: %s", year, day, part, i, result, expected, if (testPass) {
+                "✅"
+              } else {
+                "❌"
+              }))
+              testPass
+            }
           }
         }
+      } catch {
+        case NonFatal(e) =>
+          failed += 1
+          throw e
+      } finally {
+        val base = Attributes.of(Telemetry.Part, Long.box(part.toLong))
+        testResults.set(passed, base.toBuilder.put(Telemetry.Outcome, "pass").build())
+        testResults.set(failed, base.toBuilder.put(Telemetry.Outcome, "fail").build())
       }
     }
   }
 
-  protected[this] def trace[T](name: String)(f: => T): T = {
-    val tracer = GlobalOpenTelemetry.get().getTracer("aoc")
-    val span = tracer.spanBuilder(name).startSpan()
+  /** Runs f in a span, marking the span as an error if f throws. */
+  protected[this] def trace[T](name: String)(f: => T): T = trace(name, Attributes.empty())(f)
+
+  // Private, and not a default argument on the method above: a default would make
+  // trace(name) resolve to Logging.trace(msg), and a protected overload would put
+  // OpenTelemetry types on every solution's compile classpath.
+  private[this] def trace[T](name: String, attributes: Attributes)(f: => T): T = {
+    val span = tracer.spanBuilder(name).setAllAttributes(attributes).startSpan()
     val scope = span.makeCurrent()
-    val r: T = f
-    scope.close()
-    span.end()
-    r
+    try {
+      f
+    } catch {
+      case NonFatal(e) =>
+        span.recordException(e)
+        span.setStatus(StatusCode.ERROR, String.valueOf(e.getMessage))
+        throw e
+    } finally {
+      scope.close()
+      span.end()
+    }
   }
 }

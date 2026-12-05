@@ -1,0 +1,37 @@
+<configuration>
+  <!-- Same output as logback's built-in default, which applied before this file existed. -->
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} -%kvp- %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <!-- Sends log records over OTLP (to Loki, via the collector), tagged with the active trace. -->
+  <appender name="OTEL" class="io.opentelemetry.instrumentation.logback.appender.v1_0.OpenTelemetryAppender"/>
+
+  <!-- One line per message, no stack trace: enough to see that the collector isn't running. -->
+  <appender name="CONSOLE_BRIEF" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} -%kvp- %msg%n%nopex</pattern>
+    </encoder>
+  </appender>
+
+  <!--
+    OpenTelemetry's own logs go to the console only, so a failing exporter can't feed itself.
+    If the collector isn't running, each run prints a few export errors here; set
+    OTEL_SDK_DISABLED=true to turn telemetry off instead.
+  -->
+  <logger name="io.opentelemetry" level="WARN" additivity="false">
+    <appender-ref ref="CONSOLE_BRIEF"/>
+  </logger>
+  <logger name="okhttp3" level="WARN" additivity="false">
+    <appender-ref ref="CONSOLE_BRIEF"/>
+  </logger>
+  <!-- Warns on every run because Telemetry pins service.instance.id; that's intended. -->
+  <logger name="io.opentelemetry.sdk.resources" level="ERROR"/>
+
+  <root level="DEBUG">
+    <appender-ref ref="CONSOLE"/>
+    <appender-ref ref="OTEL"/>
+  </root>
+</configuration>
