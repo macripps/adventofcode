@@ -220,7 +220,7 @@
     "//tools/build_rules:aoc_inputs.bzl%aoc_inputs_ext": {
       "general": {
         "bzlTransitiveDigest": "sCsdrolZKAM7R0WoHD1cC7WndXAPSyTdJRchbfDX2xc=",
-        "usagesDigest": "0VhEby8Ibstfgy/+lmMI/VT7hbTtUWC12YyfRLfXZ38=",
+        "usagesDigest": "5wQpWgzoi5adYdM5vRPLjk6/rkkc2+6iD5D/0MA3HqQ=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
         "envVariables": {},
@@ -583,7 +583,8 @@
                 1,
                 2,
                 3,
-                4
+                4,
+                5
               ]
             }
           }
