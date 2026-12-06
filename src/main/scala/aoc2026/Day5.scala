@@ -1,6 +1,6 @@
 package aoc2026
 
-import aoc.{NewDay, Search}
+import aoc.NewDay
 
 import scala.collection.mutable
 
@@ -10,7 +10,7 @@ class Day5 extends NewDay(2026, 5) {
     execute { buttons_ =>
       val buttons = buttons_.head.split(" ")
       var results = Set[String]("0")
-      (1 to 3).map { presses =>
+      (1 to 3).foreach { _ =>
         results = pressButtons(results, buttons)
       }
       results.map(_.toLong).sum
@@ -32,7 +32,7 @@ class Day5 extends NewDay(2026, 5) {
     }
   }
 
-  def pressButtons(nums: Set[String], buttons: Array[String]): Set[String] = {
+  private[this] def pressButtons(nums: Set[String], buttons: Array[String]): Set[String] = {
     val out = mutable.Set[String]()
     nums.foreach { num =>
       buttons.foreach { button =>
@@ -42,21 +42,18 @@ class Day5 extends NewDay(2026, 5) {
     out.toSet
   }
 
-  def pressButton(num: String, button: String): String = {
+  private[this] def pressButton(num: String, button: String): String = {
     val res = button.drop(1).dropRight(1) match {
-      case x if x.matches("\\d") => {
+      case x if x.matches("\\d") =>
         val n = if (num == "0") x else num + x
         if (n.length > 4) num else n
-      }
-      case "oct" => {
+      case "oct" =>
         val n = Integer.toOctalString(num.toInt)
         if (n.length > 4) num else n
-      }
       case "bksp" => if (num.length == 1) "0" else num.dropRight(1)
-      case s"*$x" => {
+      case s"*$x" =>
         val n = (num.toLong * x.toLong).toString
         if (n.length > 4) num else n
-      }
       case s"/$x" => (num.toLong / x.toLong).toString
       case s"$x->$y" => num.replaceAll(x, y)
     }
