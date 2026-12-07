@@ -1,15 +1,15 @@
-bazel_dep(name = "aspect_bazel_lib", version = "2.21.2")
-bazel_dep(name = "bazel_skylib", version = "1.8.2")
+bazel_dep(name = "aspect_bazel_lib", version = "2.22.5")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "rules_jvm_external", version = "6.9")
-bazel_dep(name = "rules_foreign_cc", version = "0.15.1")
+bazel_dep(name = "rules_foreign_cc", version = "0.17.0")
 bazel_dep(name = "rules_java", version = "9.0.3")
-bazel_dep(name = "rules_scala", version = "7.1.5")
+bazel_dep(name = "rules_scala", version = "7.4.1")
 
 scala_config = use_extension(
     "@rules_scala//scala/extensions:config.bzl",
     "scala_config",
 )
-scala_config.settings(scala_version = "2.13.17")
+scala_config.settings(scala_version = "2.13.18")
 
 scala_deps = use_extension(
     "@rules_scala//scala/extensions:deps.bzl",
@@ -48,19 +48,16 @@ maven = use_extension("@rules_jvm_external//:extensions.bzl", "maven")
 maven.install(
     name = "maven",
     artifacts = [
-        "ch.qos.logback:logback-classic:1.4.13",
-        "com.github.ben-manes.caffeine:caffeine:3.1.8",
-        "com.github.blemale:scaffeine_2.13:5.3.0",
+        "ch.qos.logback:logback-classic:1.5.38",
+        "com.github.ben-manes.caffeine:caffeine:3.3.1",
         "com.google.inject:guice:5.1.0",
-        "com.twitter:finagle-core_2.13:23.11.0",
-        "com.twitter:finagle-zipkin-core_2.13:23.11.0",
-        "com.twitter:inject-app_2.13:23.11.0",
-        "com.twitter:inject-core_2.13:23.11.0",
-        "com.twitter:util-app_2.13:23.11.0",
-        "com.twitter:util-app-lifecycle_2.13:23.11.0",
-        "com.twitter:util-core_2.13:23.11.0",
-        "com.twitter:util-slf4j-api_2.13:23.11.0",
-        "com.twitter:util-slf4j-jul-bridge_2.13:23.11.0",
+        "com.twitter:inject-app_2.13:24.2.0",
+        "com.twitter:inject-core_2.13:24.2.0",
+        "com.twitter:util-app_2.13:24.2.0",
+        "com.twitter:util-app-lifecycle_2.13:24.2.0",
+        "com.twitter:util-core_2.13:24.2.0",
+        "com.twitter:util-slf4j-api_2.13:24.2.0",
+        "com.twitter:util-slf4j-jul-bridge_2.13:24.2.0",
         "io.opentelemetry:opentelemetry-api:1.68.0",
         "io.opentelemetry:opentelemetry-context:1.68.0",
         "io.opentelemetry:opentelemetry-exporter-otlp:1.68.0",
@@ -72,11 +69,9 @@ maven.install(
         "io.opentelemetry:opentelemetry-sdk-trace:1.68.0",
         "io.opentelemetry.instrumentation:opentelemetry-logback-appender-1.0:2.34.0-alpha",
         "io.opentelemetry.instrumentation:opentelemetry-runtime-telemetry:2.34.0-alpha",
-        "io.zipkin.finagle2:zipkin-finagle_2.13:22.4.0",
-        "io.zipkin.finagle2:zipkin-finagle-http_2.13:22.4.0",
-        "org.scala-lang.modules:scala-parallel-collections_2.13:1.1.0",
-        "org.scalatest:scalatest_2.13:3.2.15",
-        "org.slf4j:slf4j-api:2.0.9",
+        "org.scala-lang.modules:scala-parallel-collections_2.13:1.3.0",
+        "org.scalatest:scalatest_2.13:3.2.20",
+        "org.slf4j:slf4j-api:2.0.20",
         "org.typelevel:spire_2.13:0.18.0",
         "tools.aqua:z3-turnkey:4.14.1"
     ],
@@ -102,7 +97,7 @@ aoc_inputs.year(year = 2022, days = list(range(1, 26)))
 aoc_inputs.year(year = 2023, days = list(range(1, 26)))
 aoc_inputs.year(year = 2024, days = list(range(1, 26)))
 aoc_inputs.year(year = 2025, days = list(range(1, 13)))
-aoc_inputs.year(year = 2026, days = list(range(1, 7)))
+aoc_inputs.year(year = 2026, days = list(range(1, 8)))
 use_repo(
     aoc_inputs,
     "aoc_inputs_2015",
