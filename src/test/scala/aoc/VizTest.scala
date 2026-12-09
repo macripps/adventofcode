@@ -100,7 +100,7 @@ class VizPointsTest extends AnyFunSuite {
       r.section("growing")
       (0 until 40).foreach(i => r.points((0 to i).map(x => (x, x % 3)), label = s"step $i"))
       r.finish()
-      val lines = java.nio.file.Files.readAllLines(file).toArray.map(_.toString).toSeq
+      val lines = Viz.readLines(file)
       assert(lines.size <= 5)
       // Every call grew the picture, so every frame kept is a keyframe, and the last shows all 40 points.
       assert(lines.forall(_.contains("\"rows\"")))
@@ -122,7 +122,7 @@ class VizGraphTest extends AnyFunSuite {
       r.section("g")
       body(r)
       r.finish()
-      val all = java.nio.file.Files.readAllLines(file).toArray.map(_.toString).toSeq
+      val all = Viz.readLines(file)
       val graphs = r.graphs(-1).map(_._2)
       (all, graphs)
     } finally {
@@ -166,5 +166,143 @@ class VizGraphTest extends AnyFunSuite {
     val frames = lines.filterNot(_.startsWith("{\"graph\""))
     assert(frames.forall(_.contains("\"rows\"")))
     assert(frames(1).contains("\"states\":[\"x\",\"y\"]"))
+  }
+}
+
+class VizFileTest extends AnyFunSuite {
+  import java.net.URI
+  import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+  import java.nio.charset.StandardCharsets
+  import java.nio.file.Files
+
+  private def recordTo(file: java.nio.file.Path): Unit = {
+    val r = new Viz.Recorder(file, 1, 1000, 0)
+    try {
+      r.section("s")
+      (0 until 5).foreach(i => r.lines(Seq("#" * 600, "." * i), label = s"frame $i"))
+      r.metric("m", 1)
+      r.finish()
+    } finally r.stop()
+  }
+
+  test("recordings are gzipped, read back, and replace an old plain file") {
+    val dir = Files.createTempDirectory("viz")
+    val gz = dir.resolve("x.jsonl.gz")
+    Files.writeString(dir.resolve("x.jsonl"), "stale")
+    try {
+      recordTo(gz)
+      val bytes = Files.readAllBytes(gz)
+      assert((bytes(0) & 0xff) === 0x1f && (bytes(1) & 0xff) === 0x8b)
+      val lines = Viz.readLines(gz)
+      assert(lines.count(_.contains("\"label\":\"frame ")) === 5)
+      assert(lines.exists(_.startsWith(Viz.MetricsPrefix)))
+      assert(!Files.exists(dir.resolve("x.jsonl")))
+    } finally {
+      Files.deleteIfExists(gz)
+      Files.deleteIfExists(dir.resolve("x.jsonl"))
+      Files.delete(dir)
+    }
+  }
+
+  test("plain recordings still read") {
+    val file = Files.createTempFile("viz", ".jsonl")
+    try {
+      Files.writeString(file, "{\"a\":1}\n\n{\"b\":2}\n", StandardCharsets.UTF_8)
+      assert(Viz.readLines(file) === Vector("{\"a\":1}", "{\"b\":2}"))
+    } finally Files.deleteIfExists(file)
+  }
+
+  test("the server gzips frames for clients that accept it") {
+    val file = Files.createTempFile("viz", ".jsonl.gz")
+    recordTo(file)
+    val server = Viz.replay(file, 0)
+    try {
+      val client = HttpClient.newHttpClient()
+      def get(gzip: Boolean) = {
+        val b = HttpRequest.newBuilder(URI.create(server.url + "frames?from=0"))
+        if (gzip) b.header("Accept-Encoding", "gzip")
+        client.send(b.build(), HttpResponse.BodyHandlers.ofByteArray())
+      }
+      val plain = get(gzip = false)
+      assert(!plain.headers().firstValue("Content-Encoding").isPresent)
+      val text = new String(plain.body(), StandardCharsets.UTF_8)
+      assert(text.contains("\"total\":5"))
+      val zipped = get(gzip = true)
+      assert(zipped.headers().firstValue("Content-Encoding").orElse("") === "gzip")
+      assert(zipped.body().length < plain.body().length)
+      val unzipped = new String(new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(zipped.body())).readAllBytes(), StandardCharsets.UTF_8)
+      assert(unzipped === text)
+    } finally {
+      server.stop()
+      Files.deleteIfExists(file)
+    }
+  }
+}
+
+class VizBarsRingTest extends AnyFunSuite {
+  private def record(every: Int, budget: Int)(body: Viz => Unit): Seq[String] = {
+    val file = java.nio.file.Files.createTempFile("viz", ".jsonl")
+    val r = new Viz.Recorder(file, every, budget, 0)
+    try {
+      r.section("s")
+      body(r)
+      r.finish()
+      Viz.readLines(file)
+    } finally {
+      r.stop()
+      java.nio.file.Files.deleteIfExists(file)
+    }
+  }
+
+  test("bars are carried whole on every frame, with highlighted indices") {
+    val lines = record(1, 1000) { v =>
+      v.bars(Seq("a" -> 1, "b" -> 2.5, "c" -> 0), label = "one", highlight = Seq("b"))
+      v.bars(Seq("a" -> 3, "b" -> 2.5, "c" -> 1e12), label = "two")
+    }
+    assert(lines.size === 2)
+    assert(lines(0).contains("\"x\":{\"bars\":{\"names\":[\"a\",\"b\",\"c\"],\"values\":[1,2.5,0],\"hl\":[1],\"total\":3}}"))
+    // The second frame is a delta (its single blank cell didn't change) but still has the full bars.
+    assert(lines(1).contains("\"d\":[]") && lines(1).contains("\"values\":[3,2.5,1000000000000]"))
+  }
+
+  test("unchanged bars make no new frame") {
+    val lines = record(1, 1000) { v => (1 to 3).foreach(_ => v.bars(Seq("a" -> 1), label = "same")) }
+    assert(lines.size === 1)
+  }
+
+  test("a ring reads only what it draws, so an endless view is fine") {
+    val lines = record(1, 1000) { v =>
+      v.ring(Iterator.from(7).to(LazyList), label = "big", highlight = Seq(0, 3, 500), total = 1000000)
+    }
+    val line = lines.head
+    assert(line.contains("\"items\":[\"7\",\"8\",\"9\""))
+    val items = line.indexOf("\"items\"")
+    assert("\"[0-9]+\"".r.findAllIn(line.substring(items, line.indexOf("]", items))).size === Viz.RingShown)
+    assert(line.contains("\"hl\":[0,3],\"total\":1000000"))
+  }
+
+  test("a ring stops at its total, so a view that loops round isn't drawn twice") {
+    val circle = LazyList.continually(Seq(3, 8, 9)).flatten
+    val line = record(1, 1000)(_.ring(circle, total = 3)).head
+    assert(line.contains("\"items\":[\"3\",\"8\",\"9\"],\"hl\":[],\"total\":3"))
+  }
+
+  test("a table carries its values as strings, highlighted rows, and the listing") {
+    val line = record(1, 1000)(_.table(Seq("a" -> 1, "pc" -> 3L, "out" -> "4,2"), highlight = Seq("pc"), listing = Seq("inc a", "jnz a 2"), at = 1)).head
+    assert(line.contains("\"x\":{\"table\":{\"keys\":[\"a\",\"pc\",\"out\"],\"values\":[\"1\",\"3\",\"4,2\"],\"hl\":[1],\"listing\":[\"inc a\",\"jnz a 2\"],\"at\":1}}"))
+  }
+
+  test("a table with no listing leaves it out") {
+    val line = record(1, 1000)(_.table(Seq("a" -> 1))).head
+    assert(line.contains("\"table\":{\"keys\":[\"a\"],\"values\":[\"1\"],\"hl\":[]}}"))
+  }
+
+  test("thinning keeps each kept frame's own bars") {
+    val lines = record(0, 4) { v => (0 until 40).foreach(i => v.bars(Seq("i" -> i), label = s"step $i")) }
+    assert(lines.size <= 5)
+    lines.foreach { l =>
+      val step = "\"label\":\"step ([0-9]+)\"".r.findFirstMatchIn(l).get.group(1)
+      assert(l.contains(s"\"values\":[$step]"))
+    }
   }
 }

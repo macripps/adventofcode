@@ -13,7 +13,13 @@ class Day14 extends NewDay(2021, 14) {
         val lr = l.split(" -> ")
         lr(0) -> lr(1)
       }.toMap
-      1.to(10).foreach { _ =>
+      val pairs = rules.keys.toSeq.sorted
+      def showPairs(label: String): Unit = {
+        val counts = polymer.sliding(2).toSeq.groupMapReduce(identity)(_ => 1)(_ + _)
+        viz.bars(pairs.map(p => p -> counts.getOrElse(p, 0).toDouble), label, Seq(counts.maxBy(_._2)._1))
+      }
+      showPairs(s"template: ${polymer.length} elements")
+      1.to(10).foreach { step =>
         var newPolymer = ""
         (0 to polymer.length - 2).foreach { i =>
           val t = polymer.substring(i, i + 2)
@@ -27,6 +33,7 @@ class Day14 extends NewDay(2021, 14) {
           }
         }
         polymer = newPolymer
+        showPairs(s"step $step: ${polymer.length} elements")
       }
       val m = polymer.map { c => c -> polymer.count(c2 => c == c2) }.toMap
       val x = m.maxBy(_._2)._2

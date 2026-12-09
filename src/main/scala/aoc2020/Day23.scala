@@ -1,6 +1,6 @@
 package aoc2020
 
-import aoc.NewDay
+import aoc.{NewDay, Viz}
 
 class Day23 extends NewDay(2020, 23) {
   val fixedInput: Array[String] = "925176834".split("")
@@ -30,6 +30,7 @@ class Day23 extends NewDay(2020, 23) {
         array(d) = item1
         array(item3) = n
 
+        showMove(array, current, item1, item2, item3, d)
         current = skip
       }
 
@@ -66,12 +67,23 @@ class Day23 extends NewDay(2020, 23) {
         array(d) = item1
         array(item3) = n
 
+        showMove(array, current, item1, item2, item3, d)
         current = skip
       }
 
       val node1 = array(1)
       (node1.toLong * array(node1).toLong).toString
     }
+  }
+
+  /**
+   * The circle read from the cup that just moved (lazily, through the next
+   * pointers), with the three picked-up cups where they now sit.
+   */
+  private[this] def showMove(array: Array[Int], current: Int, a: Int, b: Int, c: Int, d: Int): Unit = {
+    val circle = LazyList.iterate(current)(array(_))
+    viz.ring(circle, s"from $current: picked up $a $b $c, put them after $d",
+      highlight = Seq(a, b, c).view.map(x => circle.take(Viz.RingShown).indexOf(x)), total = array.length - 1)
   }
 
   def buildArray(value: Seq[Int]): Array[Int] = {

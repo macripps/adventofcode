@@ -18,6 +18,7 @@ class Day22 extends NewDay(2023, 22) {
     }
 
     execute { input =>
+      showSettling = true
       val blocks = input.map { line =>
         val Array(start, end) = line.split('~')
         val Array(startX, startY, startZ) = start.split(',')
@@ -29,8 +30,14 @@ class Day22 extends NewDay(2023, 22) {
         }
       }
       var blockFell = true
+      var pass = 0
+      val fell = mutable.Set[Int]()
+      if (showSettling) { maxZ = blocks.flatMap(_.map(_.z)).max; showSide(blocks, "start") }
       while (blockFell) {
         blockFell = false
+        pass += 1
+        val fellBefore = fell.toSet
+        fell.clear()
         blocks.zipWithIndex.foreach { case (b, i) =>
           val minZ = b.map(_.z).min
           if (minZ > 1) {
@@ -40,10 +47,12 @@ class Day22 extends NewDay(2023, 22) {
             }
             if (unsupported) {
               blockFell = true
+              fell += i
               blocks(i) = b.map { pt => pt.copy(z = pt.z - 1) }
             }
           }
         }
+        if (showSettling) showSide(blocks, s"settling pass $pass: ${fell.size} bricks fell", highlight = fellBefore -- fell)
       }
       val supportersRMap = mutable.Map[Int, Set[Int]]().withDefaultValue(Set())
       blocks.zipWithIndex.foreach { case (b, i) =>
@@ -77,6 +86,7 @@ class Day22 extends NewDay(2023, 22) {
     }
 
     execute { input =>
+      showSettling = false
       val blocks = input.map { line =>
         val Array(start, end) = line.split('~')
         val Array(startX, startY, startZ) = start.split(',')
@@ -88,8 +98,14 @@ class Day22 extends NewDay(2023, 22) {
         }
       }
       var blockFell = true
+      var pass = 0
+      val fell = mutable.Set[Int]()
+      if (showSettling) { maxZ = blocks.flatMap(_.map(_.z)).max; showSide(blocks, "start") }
       while (blockFell) {
         blockFell = false
+        pass += 1
+        val fellBefore = fell.toSet
+        fell.clear()
         blocks.zipWithIndex.foreach { case (b, i) =>
           val minZ = b.map(_.z).min
           if (minZ > 1) {
@@ -99,10 +115,12 @@ class Day22 extends NewDay(2023, 22) {
             }
             if (unsupported) {
               blockFell = true
+              fell += i
               blocks(i) = b.map { pt => pt.copy(z = pt.z - 1) }
             }
           }
         }
+        if (showSettling) showSide(blocks, s"settling pass $pass: ${fell.size} bricks fell", highlight = fellBefore -- fell)
       }
       val supportersRMap = mutable.Map[Int, Set[Int]]().withDefaultValue(Set())
       blocks.zipWithIndex.foreach { case (b, i) =>
@@ -118,8 +136,11 @@ class Day22 extends NewDay(2023, 22) {
           }
         }
       }
+      maxZ = blocks.flatMap(_.map(_.z)).max
       blocks.indices.map { i =>
-        countFallers(i, supportersRMap)
+        val n = countFallers(i, supportersRMap)
+        showSide(blocks, s"removing brick $i would drop $n others", highlight = Set(i), coloured = Some(lastFalling - i))
+        n
       }.sum
     }
   }
@@ -132,7 +153,38 @@ class Day22 extends NewDay(2023, 22) {
       moreFall = fallers.keySet.diff(falling).nonEmpty
       falling.addAll(fallers.keys)
     }
+    lastFalling = falling.toSet
     falling.size - 1
+  }
+
+  // ---- viz: front (x, z) and side (y, z) views, z up, nearest brick in front ----
+  private[this] var showSettling = false
+  private[this] var maxZ = 0
+  private[this] var lastFalling = Set.empty[Int]
+  private[this] val glyphs = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+  /**
+   * `highlight` bricks are outlined; with `coloured`, only those bricks get their own
+   * colour and the rest of the tower is drawn as grey blocks.
+   */
+  private[this] def showSide(blocks: Array[IndexedSeq[Point3]], label: String, highlight: Set[Int] = Set.empty, coloured: Option[Set[Int]] = None): Unit = {
+    val maxX = blocks.flatMap(_.map(_.x)).max
+    val maxY = blocks.flatMap(_.map(_.y)).max
+    val sideX = maxX + 2
+    val cells = Array.fill(maxZ, sideX + maxY + 1)(' ')
+    val owner = Array.fill(maxZ, sideX + maxY + 1)(-1)
+    val depth = Array.fill(maxZ, sideX + maxY + 1)(Int.MaxValue)
+    def put(col: Int, z: Int, d: Int, i: Int): Unit = {
+      val row = maxZ - z
+      if (row >= 0 && row < maxZ && d < depth(row)(col)) {
+        depth(row)(col) = d
+        owner(row)(col) = i
+        cells(row)(col) = if (coloured.forall(_(i))) glyphs(i % glyphs.length) else '#'
+      }
+    }
+    blocks.zipWithIndex.foreach { case (b, i) => b.foreach { p => put(p.x, p.z, p.y, i); put(sideX + p.y, p.z, p.x, i) } }
+    val hl = for (r <- cells.indices; c <- cells(r).indices if owner(r)(c) >= 0 && highlight(owner(r)(c))) yield (c, r)
+    viz.grid(cells, label, hl)
   }
 
 

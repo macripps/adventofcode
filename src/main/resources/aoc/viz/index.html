@@ -107,7 +107,7 @@
   <div id="stage">
     <canvas id="c"></canvas>
     <div id="tip"></div>
-    <div id="empty">Waiting for frames…<br>Run a day with <code>-viz</code>, or drop a <code>.jsonl</code> file here.</div>
+    <div id="empty">Waiting for frames…<br>Run a day with <code>-viz</code>, or drop a <code>.jsonl.gz</code> file here.</div>
   </div>
   <aside id="charts" hidden></aside>
 </main>
@@ -151,13 +151,16 @@
     if (f.k) {
       const rows = f.rows.map(r => Array.from(r));
       const newSection = !state || state.section !== f.section || state.rows.length !== rows.length;
-      state = { rows, base: newSection ? rows.map(r => r.slice()) : state.base, section: f.section, label: f.label || "", hl: f.hl || [], recent: [], pts: f.pts || null, graph: f.graph || null };
+      const prevX = state && state.section === f.section ? state.x : null;
+      state = { prevX, rows, base: newSection ? rows.map(r => r.slice()) : state.base, section: f.section, label: f.label || "", hl: f.hl || [], recent: [], pts: f.pts || null, graph: f.graph || null, x: f.x || null };
     } else {
       const recent = [];
       for (const [x, y, c] of f.d) { state.rows[y][x] = c; recent.push([x, y]); }
       state.label = f.label || "";
       state.hl = f.hl || [];
       state.recent = recent;
+      state.prevX = state.x;
+      state.x = f.x || null;
     }
   }
   function stateFor(i) {
@@ -261,6 +264,7 @@
   }
   function fit() {
     if (!state || !canvas.width || !canvas.height) return;
+    if (state.x) { view.fitted = true; return; } // bars and rings fill the canvas themselves
     if (state.graph) { fitGraph(); return; }
     const h = state.rows.length, w = Math.max(...state.rows.map(r => r.length), 1);
     const pad = 16 * (window.devicePixelRatio || 1);
@@ -799,6 +803,166 @@
     return `${G.nodes[best]}${label} · ${stName} · degree ${L.deg[best]}`;
   }
 
+  // ---- bars and rings ----------------------------------------------------------
+  // Whole state per frame (f.x), drawn to fill the canvas; zoom and pan don't apply.
+  // hitTest(px, py) gives the tooltip for whatever was drawn last.
+  let hitTest = null;
+  const fmtCount = v => v == null ? "–" : Math.abs(v) >= 1e6 ? v.toExponential(2) : (+v.toFixed(2)).toLocaleString();
+  function drawBars({ names, values, hl, total }) {
+    const dpr = window.devicePixelRatio || 1, W = canvas.width, H = canvas.height, pad = 16 * dpr;
+    const n = names.length;
+    if (!n) return;
+    const pos = values.filter(v => v > 0), max = Math.max(...values, 0), minPos = pos.length ? Math.min(...pos) : 1;
+    const log = max > 0 && max / minPos > 1000;
+    const scale = v => v <= 0 ? 0 : log ? Math.log10(v / minPos * 10) / Math.log10(max / minPos * 10) : v / max;
+    const footer = (log || total > n) ? 18 * dpr : 0;
+    const rowH = (H - 2 * pad - footer) / n, gap = rowH > 6 * dpr ? Math.min(4 * dpr, rowH * 0.2) : 0;
+    const font = Math.min(13 * dpr, rowH * 0.8);
+    const showText = font >= 7 * dpr;
+    ctx.font = `${font}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    const nameW = showText ? Math.min(W * 0.3, Math.max(...names.map(t => ctx.measureText(t).width)) + 8 * dpr) : 0;
+    const valueW = showText ? ctx.measureText(fmtCount(max)).width + 10 * dpr : 0;
+    const x0 = pad + nameW, barW = Math.max(10, W - 2 * pad - nameW - valueW);
+    const marked = new Set(hl);
+    ctx.textBaseline = "middle";
+    for (let i = 0; i < n; i++) {
+      const y = pad + i * rowH, w = Math.max(values[i] > 0 ? 1 : 0, scale(values[i]) * barW);
+      ctx.fillStyle = marked.has(i) ? css("--head") : PALETTE[3];
+      ctx.fillRect(x0, y + gap / 2, w, Math.max(1, rowH - gap));
+      if (showText) {
+        ctx.fillStyle = css("--muted"); ctx.textAlign = "right";
+        ctx.fillText(names[i], x0 - 6 * dpr, y + rowH / 2);
+        ctx.fillStyle = css("--text"); ctx.textAlign = "left";
+        ctx.fillText(fmtCount(values[i]), x0 + w + 5 * dpr, y + rowH / 2);
+      }
+    }
+    if (footer) {
+      ctx.fillStyle = css("--muted"); ctx.textAlign = "left";
+      ctx.font = `${11 * dpr}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillText([log ? "log scale" : "", total > n ? `first ${n} of ${total} bars` : ""].filter(Boolean).join(" · "), x0, H - pad - footer / 2);
+    }
+    hitTest = (px, py) => {
+      const i = Math.floor((py - pad) / rowH);
+      return i >= 0 && i < n && px >= pad ? `${names[i]}: ${fmtCount(values[i])}` : null;
+    };
+  }
+  function drawRing({ items, hl, total }) {
+    const dpr = window.devicePixelRatio || 1, W = canvas.width, H = canvas.height;
+    const n = items.length;
+    if (!n) return;
+    const cx = W / 2, cy = H / 2 + 6 * dpr, R = Math.min(W, H) * 0.38;
+    const windowed = total > n;
+    // A full circle, or most of one with a gap (anticlockwise of the top) for the unseen rest.
+    const span = windowed ? 2 * Math.PI * 0.86 : 2 * Math.PI, step = windowed ? span / Math.max(1, n - 1) : span / n;
+    const at = i => -Math.PI / 2 + i * step;
+    const chord = R * step;
+    const font = Math.max(6 * dpr, Math.min(16 * dpr, chord * 0.42, R * 0.12));
+    const dot = Math.max(2 * dpr, Math.min(chord * 0.42, 16 * dpr));
+    ctx.strokeStyle = css("--border"); ctx.lineWidth = Math.max(1, dpr);
+    ctx.beginPath(); ctx.arc(cx, cy, R, at(0), at(0) + (windowed ? span : 2 * Math.PI)); ctx.stroke();
+    if (windowed) {
+      ctx.setLineDash([3 * dpr, 4 * dpr]);
+      ctx.beginPath(); ctx.arc(cx, cy, R, at(0) + span, at(0) + 2 * Math.PI); ctx.stroke();
+      ctx.setLineDash([]);
+      const mid = at(0) + span + (2 * Math.PI - span) / 2;
+      ctx.fillStyle = css("--muted"); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.font = `${11 * dpr}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillText(`… ${(total - n).toLocaleString()} more`, cx + Math.cos(mid) * (R + 30 * dpr), cy + Math.sin(mid) * (R + 30 * dpr));
+    }
+    const marked = new Set(hl);
+    ctx.font = `${font}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const labels = font >= 7 * dpr;
+    for (let i = 0; i < n; i++) {
+      const x = cx + Math.cos(at(i)) * R, y = cy + Math.sin(at(i)) * R;
+      ctx.fillStyle = marked.has(i) ? css("--head") : i === 0 ? css("--placed") : css("--panel");
+      ctx.strokeStyle = i === 0 ? css("--placed") : css("--given");
+      ctx.beginPath(); ctx.arc(x, y, dot, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+      if (labels) {
+        const out = R + dot + font * 0.9;
+        ctx.fillStyle = i === 0 || marked.has(i) ? css("--text") : css("--muted");
+        ctx.fillText(items[i], cx + Math.cos(at(i)) * out, cy + Math.sin(at(i)) * out);
+      }
+    }
+    // The current item is at the top.
+    ctx.fillStyle = css("--placed");
+    const tx = cx, ty = cy - R - dot - (labels ? font * 1.9 : 6 * dpr);
+    ctx.beginPath(); ctx.moveTo(tx, ty + 8 * dpr); ctx.lineTo(tx - 6 * dpr, ty); ctx.lineTo(tx + 6 * dpr, ty); ctx.fill();
+    ctx.fillStyle = css("--muted"); ctx.font = `${12 * dpr}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(`${total.toLocaleString()} in the ring`, cx, cy);
+    hitTest = (px, py) => {
+      let best = -1, bd = Infinity;
+      for (let i = 0; i < n; i++) {
+        const d = Math.hypot(px - (cx + Math.cos(at(i)) * R), py - (cy + Math.sin(at(i)) * R));
+        if (d < bd) { bd = d; best = i; }
+      }
+      return best >= 0 && bd < Math.max(dot * 2, 12 * dpr) ? `${best === 0 ? "current" : `+${best}`}: ${items[best]}` : null;
+    };
+  }
+
+  // A listing (if any) on the left with the current line marked, then key/value
+  // rows; values that differ from the previous frame's are drawn in --recent.
+  function drawTable({ keys, values, hl, listing, at }, prev) {
+    const dpr = window.devicePixelRatio || 1, W = canvas.width, H = canvas.height, pad = 20 * dpr;
+    const mono = px => `${px}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    const before = new Map();
+    if (prev) prev.keys.forEach((k, i) => before.set(k, prev.values[i]));
+    const marked = new Set(hl);
+    const lines = listing || [];
+    // One font size for both columns, as big as fits (up to 26px).
+    const rowsNeeded = Math.max(keys.length, lines.length, 1);
+    let font = Math.min(26 * dpr, (H - 2 * pad) / rowsNeeded / 1.45);
+    ctx.font = mono(100);
+    const widest = a => Math.max(0, ...a.map(t => ctx.measureText(t).width)) / 100;
+    const listW = lines.length ? widest(lines.map((l, i) => `${i}  ${l}`)) + 3 : 0;
+    const keyW = widest(keys), valW = Math.max(widest(values), widest(prev ? prev.values : []), 4);
+    font = Math.max(5 * dpr, Math.min(font, (W - 2 * pad - 4 * font) / (listW + keyW + valW + 2)));
+    const rowH = font * 1.45, gap = lines.length ? 3 * font : 0;
+    const totalW = (listW + keyW + valW + 2) * font + gap;
+    let x = Math.max(pad, (W - totalW) / 2);
+    const top = y => Math.max(pad, (H - y * rowH) / 2);
+    ctx.font = mono(font); ctx.textBaseline = "middle"; ctx.textAlign = "left";
+    const rects = [];
+    if (lines.length) {
+      const t = top(lines.length);
+      lines.forEach((l, i) => {
+        const y = t + i * rowH;
+        if (i === at) {
+          ctx.fillStyle = css("--placed"); ctx.globalAlpha = 0.18;
+          ctx.fillRect(x - font * 0.4, y, listW * font + font * 0.8, rowH);
+          ctx.globalAlpha = 1;
+        }
+        ctx.fillStyle = css("--given");
+        ctx.fillText(String(i).padStart(String(lines.length - 1).length), x, y + rowH / 2);
+        ctx.fillStyle = i === at ? css("--text") : css("--muted");
+        ctx.fillText(l, x + (String(lines.length - 1).length + 2) * font * 0.6, y + rowH / 2);
+        rects.push([x, y, listW * font, rowH, `line ${i}: ${l}`]);
+      });
+      if (at >= lines.length) {
+        ctx.fillStyle = css("--muted");
+        ctx.fillText("(halted)", x, t + lines.length * rowH + rowH / 2);
+      }
+      x += listW * font + gap;
+    }
+    const t = top(keys.length);
+    keys.forEach((k, i) => {
+      const y = t + i * rowH, v = values[i], old = before.get(k), changed = prev && old !== undefined && old !== v;
+      if (i % 2) { ctx.fillStyle = css("--panel"); ctx.fillRect(x - font * 0.4, y, (keyW + valW + 2) * font + font * 0.8, rowH); }
+      ctx.fillStyle = marked.has(i) ? css("--head") : css("--muted");
+      ctx.textAlign = "left";
+      ctx.fillText(k, x, y + rowH / 2);
+      ctx.fillStyle = marked.has(i) ? css("--head") : changed ? css("--recent") : css("--text");
+      ctx.textAlign = "right";
+      ctx.fillText(v, x + (keyW + valW + 2) * font, y + rowH / 2);
+      rects.push([x, y, (keyW + valW + 2) * font, rowH, changed ? `${k}: ${old} → ${v}` : `${k}: ${v}`]);
+    });
+    ctx.textAlign = "left";
+    hitTest = (px, py) => {
+      const r = rects.find(([rx, ry, rw, rh]) => px >= rx && px <= rx + rw && py >= ry && py < ry + rh);
+      return r ? r[4] : null;
+    };
+  }
+
   function draw() {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = css("--bg");
@@ -806,6 +970,15 @@
     updateLayerLegend();
     updateStateLegend();
     if (!state) return;
+    hitTest = null;
+    if (state.x && (state.x.bars || state.x.ring || state.x.table)) {
+      $("legend-changes").hidden = true;
+      $("legend-groups").hidden = true;
+      if (state.x.bars) drawBars(state.x.bars);
+      else if (state.x.ring) drawRing(state.x.ring);
+      else drawTable(state.x.table, state.prevX && state.prevX.table);
+      return;
+    }
     if (state.graph) {
       $("legend-changes").hidden = true;
       $("legend-groups").hidden = true;
@@ -1039,7 +1212,7 @@
     const f = frames[i];
     $("pos").textContent = `${i + 1} / ${frames.length}` + (f.n != null ? ` · step ${f.n.toLocaleString()}` : "") + ` · ${(f.t / 1000).toFixed(2)}s`;
     $("title").textContent = state.section ? `AoC Viz — ${state.section}` : "AoC Viz";
-    $("colour").parentElement.hidden = !!(state.pts || state.graph);
+    $("colour").parentElement.hidden = !!(state.pts || state.graph || state.x);
     $("label").textContent = state.label;
     $("label").title = state.label;
     drawCharts();
@@ -1108,11 +1281,11 @@
       updateStatus((done ? `<b>done</b>` : `<b>live</b>`) + ` · ${frames.length} frames` + chartNote());
       setTimeout(poll, j.frames.length >= 2000 ? 0 : done ? 2000 : 250);
     } catch (e) {
-      updateStatus(frames.length ? `disconnected · ${frames.length} frames` : "not connected — drop a .jsonl file to replay it");
+      updateStatus(frames.length ? `disconnected · ${frames.length} frames` : "not connected — drop a .jsonl.gz file to replay it");
       setTimeout(poll, 2000);
     }
   }
-  if (location.protocol.startsWith("http")) poll(); else { live = false; updateStatus("drop a .jsonl file to replay it"); }
+  if (location.protocol.startsWith("http")) poll(); else { live = false; updateStatus("drop a .jsonl.gz file to replay it"); }
 
   // Drop a recorded file to replay it.
   addEventListener("dragover", e => e.preventDefault());
@@ -1120,7 +1293,11 @@
     e.preventDefault();
     const file = e.dataTransfer.files[0];
     if (!file) return;
-    const text = await file.text();
+    // Recordings are gzipped (.jsonl.gz); older ones are plain .jsonl.
+    const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    const text = head[0] === 0x1f && head[1] === 0x8b
+      ? await new Response(file.stream().pipeThrough(new DecompressionStream("gzip"))).text()
+      : await file.text();
     live = false; done = true;
     frames.length = 0; shown = -1; stateAt = -1; groupsAt = -1; state = null; lastKey = null; pointsImageAt = -1; view.fitted = false; view.auto = true;
     const lines = text.split("\n").filter(Boolean).map(l => JSON.parse(l));
@@ -1177,6 +1354,16 @@
     }
     const tip = $("tip");
     if (!state) return;
+    if (hitTest) {
+      const text = hitTest(e.offsetX * dpr, e.offsetY * dpr);
+      if (text) {
+        tip.style.display = "block";
+        tip.textContent = text;
+        tip.style.left = Math.min(e.offsetX + 14, canvas.clientWidth - tip.offsetWidth - 4) + "px";
+        tip.style.top = (e.offsetY + 14) + "px";
+      } else tip.style.display = "none";
+      return;
+    }
     if (state.graph) {
       const text = graphTip(e.offsetX * dpr, e.offsetY * dpr);
       if (text) {

@@ -16,10 +16,10 @@ solution holds its state rather than by what the puzzle says:
 | Graphs with named nodes | ~25 | 2022/16 valves, 2023/20 pulses, 2023/25 wire cut, 2024/23 LAN, 2024/24 adder, 2021/12 caves, 2025/11 reactor | no |
 | State-space search (non-spatial states) | ~10 | 2022/19 blueprints, 2015/22 wizard, 2016/11 RTG, 2021/23 amphipods | no |
 | Intervals / number lines | ~15 | 2023/5 seeds, 2016/20 firewall, 2025/5 ranges, 2023/19 workflows, 2021/22 cuboids | no |
-| Circular lists | ~8 | 2018/9 marbles, 2020/23 crab cups, 2017/10 knot hash, 2017/17 spinlock, 2022/20 mixing, 2025/1 dial | no |
+| Circular lists | ~8 | 2018/9 marbles, 2020/23 crab cups, 2017/10 knot hash, 2017/17 spinlock, 2022/20 mixing, 2025/1 dial | yes: `viz.ring` |
 | 1-D strips and strings | ~12 | 2024/9 disk blocks, 2018/5 polymer, 2016/16 dragon curve, 2015/10 look-and-say, 2026/8 | partly (a one-row grid) |
-| Counts that explode (histograms) | ~6 | 2021/6 lanternfish, 2021/14 polymer pairs, 2024/11 stones | no |
-| Virtual machines (registers, memory, pc) | ~15 | 2019 intcode, 2017/18 duet, 2018/19 elf code, 2016/12 assembunny, 2024/17 | no |
+| Counts that explode (histograms) | ~6 | 2021/6 lanternfish, 2021/14 polymer pairs, 2024/11 stones | yes: `viz.bars` |
+| Virtual machines (registers, memory, pc) | ~15 | 2019 intcode, 2017/18 duet, 2018/19 elf code, 2016/12 assembunny, 2024/17 | yes: `viz.table` (registers beside the program listing) |
 | 3-D points | ~8 | 2022/18 droplet, 2023/22 bricks, 2021/19 scanners, 2020/17 cubes (3-D/4-D), 2025/8 junction boxes | no |
 | Pure maths / one-shot | ~20 | 2015/4 MD5, 2020/13 buses (CRT), 2024/13 claws, 2023/6 races | not worth it |
 
@@ -110,8 +110,9 @@ Old recordings (no `p`) are read as a single `grid` panel, so existing
    changes shape (and forces a keyframe) only logarithmically often; that took
    2022/17 from 28 MB to 4 MB. Follow-up: pictures where most cells change
    every frame (2022/23, about 2,500 elves) still cost about 12 bytes per
-   changed cell; grouping deltas by character, or run-length rows, would
-   roughly halve that.
+   changed cell. **Done differently:** recordings are now gzipped on disk and
+   over HTTP, which shrinks them 5–12× (all recordings: 195 MB → 29 MB), more
+   than run-length rows would have.
 3. **`graph`. Done**, again without the panel format: the structure (nodes,
    labels, edges, directed) is a per-section side line like metrics, and each
    `viz.nodes` frame is a one-row grid with one cell per node (`U+0100` +
@@ -126,7 +127,13 @@ Old recordings (no `p`) are read as a single `grid` panel, so existing
    [future-work.md](future-work.md)). Format wart: structure lines and
    keyframes both use a `graph` key; the viewer tells them apart by
    `graph.nodes`, but a distinct key would be cleaner.
-4. **`ring`, `bars`, `table`.** Each is a small renderer once panels exist.
+4. **`ring`, `bars`, `table`.** `ring` and `bars` are done: each frame carries its
+   whole state in an `x` field (no deltas), since it's small. Examples: 2018/9,
+   2020/23 (rings, read lazily so a million cups is fine), 2021/6, 2021/14 (bars,
+   log scale when values span orders of magnitude). `table` is done too: named
+   values with changes since the last frame marked, and an optional program listing
+   with the current line. Its rows are by-name, so a call per instruction costs
+   nothing measurable without `-viz`. Examples: 2016/12, 2024/17.
 5. **`ranges`, `shapes`.** Fewer days, but the huge-coordinate puzzles have no
    other way to be seen.
 6. **`voxels`.** Fewest days, most rendering work.
@@ -171,12 +178,12 @@ the primitive examples above:
 | 2024/20 race condition | the racer's trail along the track, with the cheat exits worth taking from each position |
 | 2017/22 virus carrier | infected (and, in part 2, weakened/flagged) nodes spreading around the carrier. Part 2 is 10M bursts: record with `-viz.frames=2000` (25 s, 48 MB; the default 10,000 takes 2 min and 107 MB) |
 | 2020/24 hex tiles | each flip, then 100 days of the hex Game of Life on a staggered lattice, with a black-tiles chart |
+| 2023/22 sand slabs | front (x, z) and side (y, z) views of the tower: bricks landing pass by pass, then for each brick the cascade its removal would cause |
 
 Days with a Python solution in the repo (`git ls-files '*.py'`) are skipped:
 their Scala is likely not the version that worked.
 
 Candidates still to do:
 
-- 2023/22 sand slabs: 3-D, so waits on `voxels` (or a side-on projection as points).
 - 2018/17 reservoir: deliberately left alone, since it's still being solved.
 - 2018/18, 2018/20, 2018/22 and 2019/18, 2019/20, 2019/24 aren't in the repo.

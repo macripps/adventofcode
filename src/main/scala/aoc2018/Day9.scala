@@ -34,9 +34,11 @@ class Day9 extends NewDay(2018, 9) {
         circle = circle.prev
         circle = circle.prev
         scores(p) = scores(p) + m + circle.n
+        val removed = circle.n
         circle.prev.next = circle.next
         circle.next.prev = circle.prev
         circle = circle.next
+        showCircle(circle, m, s"marble $m: player ${p + 1} keeps it and takes $removed")
       } else {
         circle = circle.next
         val marb = new Marble(m)
@@ -45,11 +47,16 @@ class Day9 extends NewDay(2018, 9) {
         circle.next.prev = marb
         circle.next = marb
         circle = marb
+        showCircle(circle, m, s"marble $m placed")
       }
     }
     val highScore = scores.max
     highScore
   }
+
+  /** The circle from the current marble, read lazily; marbles placed minus those taken is its size. */
+  private[this] def showCircle(current: Marble, m: Int, label: String): Unit =
+    viz.ring(LazyList.iterate(current)(_.next).map(_.n), label, total = m + 1 - 2 * (m / 23))
 
   def marblesToString(marble: Marble, n: Int): String = {
     var m = marble

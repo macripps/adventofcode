@@ -28,7 +28,12 @@ class Day17 extends NewDay(2024, 17) {
     var regC = c
     val output = mutable.ListBuffer[String]()
     var ip = 0
+    val listing = program.grouped(2).map { case Array(op, x) => Day17.decode(op, x) case odd => odd.mkString(" ") }.toSeq
+    def show(label: String): Unit =
+      viz.table(Seq("A" -> regA, "A (octal)" -> regA.toOctalString, "B" -> regB, "C" -> regC, "ip" -> ip, "output" -> output.mkString(",")),
+        label, listing = listing, at = ip / 2)
     while (ip < program.length) {
+      show(s"ip $ip: ${listing(ip / 2)}")
       val opCode = program(ip)
       val operand = program(ip + 1)
       opCode match {
@@ -61,6 +66,7 @@ class Day17 extends NewDay(2024, 17) {
           ip = ip + 2
       }
     }
+    show("halted")
     output.mkString(",")
   }
 
@@ -78,7 +84,15 @@ class Day17 extends NewDay(2024, 17) {
   private[this] def search(a: Long, inst: Int, program: Array[Int]): Long = {
     (0L to 7L).foreach { v =>
       val t = a | v
-      if (exec(t).sameElements(program.drop(16 - inst))) {
+      val matched = exec(t).sameElements(program.drop(16 - inst))
+      viz.table(Seq(
+        "A (octal)" -> t.toOctalString,
+        "digits fixed" -> inst,
+        "output" -> exec(t).mkString(","),
+        "must end" -> program.drop(16 - inst).mkString(","),
+        "solutions" -> mins.size,
+      ), s"digit $inst = $v: ${if (matched) "matches, go deeper" else "no match"}", highlight = if (matched) Seq("output") else Nil)
+      if (matched) {
         if (inst == 16) {
           mins += t
         } else {
@@ -110,6 +124,20 @@ class Day17 extends NewDay(2024, 17) {
       case 4 => rA
       case 5 => rB
       case 6 => rC
+    }
+  }
+}
+
+object Day17 {
+  private val names = Array("adv", "bxl", "bst", "jnz", "bxc", "out", "bdv", "cdv")
+
+  /** An instruction as text, with a combo operand shown as the register it reads. */
+  def decode(op: Int, x: Int): String = {
+    val combo = x match { case 4 => "A" case 5 => "B" case 6 => "C" case n => n.toString }
+    op match {
+      case 0 | 2 | 5 | 6 | 7 => s"${names(op)} $combo"
+      case 4 => "bxc"
+      case _ => s"${names(op)} $x"
     }
   }
 }

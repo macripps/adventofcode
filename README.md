@@ -137,6 +137,36 @@ name, label, state and degree. 2021 day 12 (cave paths), 2026 day 6 (walking in 
 clique search) and 2024 day 24 (checking the adder's gates) are wired up as
 examples.
 
+### Rings and bars
+
+Circular lists and counts get their own pictures:
+
+```scala
+viz.ring(LazyList.iterate(current)(next), total = size)   // current item at the top
+viz.bars((0 to 8).map(t => s"timer $t" -> fish(t).toDouble), highlight = Seq("timer 0"))
+```
+
+`ring` reads only the first 120 items, so a lazy view over a million cups is
+fine; `total` says how big the ring really is, and the rest is shown as a gap.
+`highlight` takes indices into the items. `bars` switches to a log scale when the
+values span more than three orders of magnitude. Hover for values. 2018 day 9
+(marbles), 2020 day 23 (crab cups), 2021 day 6 (lanternfish) and 2021 day 14
+(polymer pairs) are wired up as examples.
+
+### Tables
+
+For a virtual machine, or any small set of named values:
+
+```scala
+viz.table(Seq("a" -> a, "b" -> b, "pc" -> pc), listing = program, at = pc)
+```
+
+Values that changed since the previous frame are drawn in orange, and the
+listing (if given) is shown beside the table with the current line marked. The
+rows are only read for frames that are kept, so calling `table` on every
+instruction is cheap. 2016 day 12 (assembunny) and 2024 day 17 (the 3-bit
+computer, and part 2's digit-by-digit search) are wired up as examples.
+
 ### Charts
 
 For anything that isn't a grid, or alongside one, `viz.metric` charts a number
@@ -176,12 +206,18 @@ stores only the cells that changed.
 | `-viz.hold` | true | Keep serving after the run until Ctrl-C |
 | `-viz.open` | true | Open the viewer in the browser |
 
-Each run is also saved to `viz/<year>-day<day>.jsonl` (gitignored). To watch
-it again:
+Each run is also saved to `viz/<year>-day<day>.jsonl.gz` (gitignored; gzip
+shrinks recordings 5–12×). To watch it again:
 
 ```bash
-bazel run //src/main/scala/aoc:viz -- viz/2026-day9.jsonl
+bazel run //src/main/scala/aoc:viz -- viz/2026-day9.jsonl.gz
 ```
+
+You can also drop the file onto an open viewer page. Older plain `.jsonl`
+recordings still replay, and naming one that has since been gzipped finds the
+`.gz`. Big recordings can be trimmed with `-viz.frames`: 2017 day 22's
+10 million bursts record in 25 seconds with `-viz.frames=2000`, against 2
+minutes at the default.
 
 The code is in [`Viz.scala`](src/main/scala/aoc/Viz.scala) and the viewer page
 in [`src/main/resources/aoc/viz/index.html`](src/main/resources/aoc/viz/index.html).

@@ -2,7 +2,8 @@ package aoc
 
 import com.sun.net.httpserver.{HttpExchange, HttpServer}
 
-import java.io.{BufferedWriter, FileWriter}
+import java.io.{BufferedReader, BufferedWriter, ByteArrayOutputStream, InputStreamReader, OutputStreamWriter}
+import java.util.zip.{GZIPInputStream, GZIPOutputStream}
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
@@ -34,7 +35,7 @@ import scala.jdk.CollectionConverters._
  * buckets once a series is long. They're written after the frames, one
  * `{"metrics": ...}` line per section.
  * Frames are served live at http://localhost:<port> and written to
- * `viz/<year>-day<day>.jsonl` in the workspace at the end of the run, which can
+ * `viz/<year>-day<day>.jsonl.gz` in the workspace at the end of the run, which can
  * be replayed with `bazel run //src/main/scala/aoc:viz -- <file>`.
  */
 sealed trait Viz {
@@ -86,6 +87,31 @@ sealed trait Viz {
   def nodes(states: collection.Map[String, String], label: String = "", path: Seq[String] = Nil): Unit
 
   /**
+   * Offers named counts, drawn as bars (on a log scale when they span orders of
+   * magnitude), such as lanternfish by timer or polymer pairs. `highlight` names
+   * are drawn in the highlight colour. At most [[Viz.BarsShown]] bars are kept.
+   */
+  def bars(values: Seq[(String, Double)], label: String = "", highlight: Iterable[String] = Nil): Unit
+
+  /**
+   * Offers a circular list for puzzles such as crab cups or marble games, listed
+   * from the current item, which is drawn at the top. Only the first
+   * [[Viz.RingShown]] items are read, so a lazy view over a huge ring is fine; give
+   * `total` to say how big it really is. `highlight` holds indices into `items`.
+   */
+  def ring[T](items: Iterable[T], label: String = "", highlight: Iterable[Int] = Nil, total: Int = -1): Unit
+
+  /**
+   * Offers named values, such as a machine's registers, drawn as a table; the
+   * viewer marks values that changed since the frame before. `highlight` names
+   * rows to draw in the highlight colour. Give `listing` (a program, one
+   * instruction per line) and `at` (the line about to run) to show the code
+   * beside it with the current line marked. `rows` is only read for frames
+   * that are kept, so a call per instruction of a long-running machine is cheap.
+   */
+  def table(rows: => Seq[(String, Any)], label: String = "", highlight: Iterable[String] = Nil, listing: collection.Seq[String] = Nil, at: Int = -1): Unit
+
+  /**
    * Records a number to chart over time: queue size, best so far, cells left.
    * Unlike frames, every call is kept; a long series is merged into buckets
    * (keeping each bucket's min, max and last value) so it stays under
@@ -118,6 +144,12 @@ object Viz {
 
   /** The most cells a `points` picture is drawn with; bigger spreads are binned. */
   val MaxCells: Int = 1 << 20
+
+  /** Most bars a [[Viz.bars]] frame keeps. */
+  val BarsShown: Int = 400
+
+  /** Most items of a [[Viz.ring]] that are drawn, counting from the current one. */
+  val RingShown: Int = 120
 
   /** How to read coordinates from a point type, so `points` takes `Point`, `LongPoint` and tuples alike. */
   trait XY[T] {
@@ -221,6 +253,9 @@ object Viz {
     override def layers[T](layers: Seq[(String, Iterable[T])], label: String, highlight: Iterable[T])(implicit xy: XY[T]): Unit = ()
     override def graph(nodes: Iterable[String], edges: Iterable[(String, String)], directed: Boolean, labels: collection.Map[String, String]): Unit = ()
     override def nodes(states: collection.Map[String, String], label: String, path: Seq[String]): Unit = ()
+    override def bars(values: Seq[(String, Double)], label: String, highlight: Iterable[String]): Unit = ()
+    override def ring[T](items: Iterable[T], label: String, highlight: Iterable[Int], total: Int): Unit = ()
+    override def table(rows: => Seq[(String, Any)], label: String, highlight: Iterable[String], listing: collection.Seq[String], at: Int): Unit = ()
     override protected def recordMetric(name: String, value: Double): Unit = ()
     override def section(title: String): Unit = ()
     override def flush(): Unit = ()
@@ -242,6 +277,7 @@ object Viz {
     val label: String,
     val highlight: Array[Int],
     val meta: String, // keyframes only: extra JSON fields saying how to read the cells ("" for a plain grid)
+    val extra: String, // every frame: full state that isn't cells, such as bars or a ring, as a JSON object ("" for none)
   ) {
     def isKey: Boolean = rows != null
 
@@ -272,6 +308,7 @@ object Viz {
         }
         sb.append(']')
       }
+      if (extra.nonEmpty) sb.append(",\"x\":").append(extra)
       if (label.nonEmpty) {
         sb.append(",\"label\":")
         str(sb, label)
@@ -400,13 +437,14 @@ object Viz {
     private[this] var forceKey = true
     private[this] var prev: Array[Array[Char]] = Array.empty // the state the last frame left
     private[this] var prevLabel = ""
+    private[this] var prevExtra = ""
     private[this] var prevHighlight: Array[Int] = Array.empty
     private[this] var prevMeta = ""
     private[this] var pointsView = new PointsView
 
     // The latest call, kept so flush() can record it: a function giving the
-    // cells, highlight (x, y pairs) and keyframe meta, run only if a frame is kept.
-    private[this] var pending: () => (Array[Array[Char]], Array[Int], String) = _
+    // cells, highlight (x, y pairs), keyframe meta and extra state, run only if a frame is kept.
+    private[this] var pending: () => (Array[Array[Char]], Array[Int], String, String) = _
     private[this] var pendingLabel = ""
     private[this] var pendingStep = 0L
     private[this] var pendingClock = 0L
@@ -426,12 +464,12 @@ object Viz {
     private[this] val server = new Server(port, this)
 
     override def grid(cells: Array[Array[Char]], label: String, highlight: Iterable[(Int, Int)]): Unit =
-      offer(label, () => (cells, highlight.iterator.flatMap { case (x, y) => Iterator(x, y) }.toArray, ""))
+      offer(label, () => (cells, highlight.iterator.flatMap { case (x, y) => Iterator(x, y) }.toArray, "", ""))
 
     override def layers[T](layers: Seq[(String, Iterable[T])], label: String, highlight: Iterable[T])(implicit xy: XY[T]): Unit =
       offer(label, () => {
         val (cells, hl) = rasterise(layers, highlight, pointsView)
-        (cells, hl, pointsView.meta)
+        (cells, hl, pointsView.meta, "")
       })
 
     override def graph(nodes: Iterable[String], edges: Iterable[(String, String)], directed: Boolean, labels: collection.Map[String, String]): Unit = synchronized {
@@ -476,10 +514,61 @@ object Viz {
         val hl = path.iterator.flatMap(nodeIndex.get).flatMap(i => Iterator(i, 0)).toArray
         val meta = new java.lang.StringBuilder("\"graph\":{\"states\":[")
         nodeStates.zipWithIndex.foreach { case (n, i) => if (i > 0) meta.append(','); str(meta, n) }
-        (Array(row), hl, meta.append("]}").toString)
+        (Array(row), hl, meta.append("]}").toString, "")
       })
 
-    private[this] def offer(label: String, frame: () => (Array[Array[Char]], Array[Int], String)): Unit = {
+    // Bars and rings have no cells; their frames hold one blank one.
+    private[this] def blank = Array(Array(' '))
+
+    override def bars(values: Seq[(String, Double)], label: String, highlight: Iterable[String]): Unit =
+      offer(label, () => {
+        val marked = highlight.toSet
+        val shown = values.take(BarsShown)
+        val sb = new java.lang.StringBuilder(shown.length * 16 + 64).append("{\"bars\":{\"names\":[")
+        shown.iterator.zipWithIndex.foreach { case ((n, _), i) => if (i > 0) sb.append(','); str(sb, n) }
+        sb.append("],\"values\":[")
+        shown.iterator.zipWithIndex.foreach { case ((_, v), i) => if (i > 0) sb.append(','); num(sb, v) }
+        sb.append("],\"hl\":[")
+        var first = true
+        shown.iterator.zipWithIndex.foreach { case ((n, _), i) => if (marked(n)) { if (!first) sb.append(','); first = false; sb.append(i) } }
+        sb.append("],\"total\":").append(values.size).append("}}")
+        (blank, Array.emptyIntArray, "", sb.toString)
+      })
+
+    override def ring[T](items: Iterable[T], label: String, highlight: Iterable[Int], total: Int): Unit =
+      offer(label, () => {
+        // A view that loops round the circle would repeat itself past `total`.
+        val shown = items.iterator.take(if (total >= 0) math.min(RingShown, total) else RingShown).map(_.toString).toVector
+        val sb = new java.lang.StringBuilder(shown.length * 8 + 64).append("{\"ring\":{\"items\":[")
+        shown.iterator.zipWithIndex.foreach { case (n, i) => if (i > 0) sb.append(','); str(sb, n) }
+        sb.append("],\"hl\":[")
+        var first = true
+        highlight.iterator.filter(i => i >= 0 && i < shown.length).foreach { i => if (!first) sb.append(','); first = false; sb.append(i) }
+        sb.append("],\"total\":").append(if (total >= 0) total else shown.length).append("}}")
+        (blank, Array.emptyIntArray, "", sb.toString)
+      })
+
+    override def table(rowsNow: => Seq[(String, Any)], label: String, highlight: Iterable[String], listing: collection.Seq[String], at: Int): Unit =
+      offer(label, () => {
+        val rows = rowsNow
+        val marked = highlight.toSet
+        val sb = new java.lang.StringBuilder(rows.length * 16 + listing.length * 16 + 64).append("{\"table\":{\"keys\":[")
+        rows.iterator.zipWithIndex.foreach { case ((k, _), i) => if (i > 0) sb.append(','); str(sb, k) }
+        sb.append("],\"values\":[")
+        rows.iterator.zipWithIndex.foreach { case ((_, v), i) => if (i > 0) sb.append(','); str(sb, String.valueOf(v)) }
+        sb.append("],\"hl\":[")
+        var first = true
+        rows.iterator.zipWithIndex.foreach { case ((k, _), i) => if (marked(k)) { if (!first) sb.append(','); first = false; sb.append(i) } }
+        sb.append(']')
+        if (listing.nonEmpty) {
+          sb.append(",\"listing\":[")
+          listing.iterator.zipWithIndex.foreach { case (l, i) => if (i > 0) sb.append(','); str(sb, l) }
+          sb.append("],\"at\":").append(at)
+        }
+        (blank, Array.emptyIntArray, "", sb.append("}}").toString)
+      })
+
+    private[this] def offer(label: String, frame: () => (Array[Array[Char]], Array[Int], String, String)): Unit = {
       calls += 1
       clock += 1
       pending = frame
@@ -523,11 +612,11 @@ object Viz {
 
     // A plain method, so the early return below is a local one.
     private[this] def recordLocked(): Unit = {
-      val (cells, highlight, meta) = pending()
+      val (cells, highlight, meta, extra) = pending()
       val millis = (System.nanoTime() - start) / 1000000
       if (forceKey || !sameShape(prev, cells) || meta != prevMeta || sinceKey >= KeyframeEvery) {
         prev = cells.map(_.clone())
-        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, prev.map(_.clone()), null, pendingLabel, highlight, meta)
+        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, prev.map(_.clone()), null, pendingLabel, highlight, meta, extra)
         prevMeta = meta
         sinceKey = 0
         forceKey = false
@@ -548,11 +637,12 @@ object Viz {
           y += 1
         }
         val d = delta.result()
-        if (d.isEmpty && pendingLabel == prevLabel && java.util.Arrays.equals(highlight, prevHighlight)) return // nothing new
-        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, null, d, pendingLabel, highlight, "")
+        if (d.isEmpty && pendingLabel == prevLabel && extra == prevExtra && java.util.Arrays.equals(highlight, prevHighlight)) return // nothing new
+        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, null, d, pendingLabel, highlight, "", extra)
         sinceKey += 1
       }
       prevLabel = pendingLabel
+      prevExtra = extra
       prevHighlight = highlight
     }
 
@@ -586,14 +676,14 @@ object Viz {
         val keep = i == 0 || i % 2 == 0 || i == section.length - 1
         if (keep) {
           if (out.isEmpty || needKey || outSinceKey >= KeyframeEvery) {
-            out += new Frame(f.step, f.clock, f.millis, f.section, state.map(_.clone()), null, f.label, f.highlight, meta)
+            out += new Frame(f.step, f.clock, f.millis, f.section, state.map(_.clone()), null, f.label, f.highlight, meta, f.extra)
             outSinceKey = 0
             needKey = false
           } else {
             val d = new Array[Int](changed.size * 3)
             var j = 0
             changed.foreach { case (x, y) => d(j) = x; d(j + 1) = y; d(j + 2) = state(y)(x).toInt; j += 3 }
-            out += new Frame(f.step, f.clock, f.millis, f.section, null, d, f.label, f.highlight, "")
+            out += new Frame(f.step, f.clock, f.millis, f.section, null, d, f.label, f.highlight, "", f.extra)
             outSinceKey += 1
           }
           changed.clear()
@@ -653,7 +743,7 @@ object Viz {
     def finish(): Unit = synchronized {
       flush()
       Files.createDirectories(file.getParent)
-      val out = new BufferedWriter(new FileWriter(file.toFile, StandardCharsets.UTF_8))
+      val out = new BufferedWriter(new OutputStreamWriter(new GZIPOutputStream(Files.newOutputStream(file), 1 << 16), StandardCharsets.UTF_8))
       try {
         frames.foreach { f => out.write(f.json); out.newLine() }
         // Graphs and metrics go last, one line per section, marked so readers can tell them from frames.
@@ -665,6 +755,9 @@ object Viz {
           out.newLine()
         }
       } finally out.close()
+      // An uncompressed recording from before files were gzipped would otherwise sit
+      // beside this one, out of date.
+      if (file.getFileName.toString.endsWith(".gz")) Files.deleteIfExists(Viz.plain(file))
       finished = true
     }
 
@@ -682,7 +775,20 @@ object Viz {
   /** Starts recording a run of `year`/`day`. `every = 0` samples automatically within `budget` frames per section. */
   def record(year: Int, day: Int, port: Int, every: Int, budget: Int): Recorder = {
     val dir = sys.env.get("BUILD_WORKSPACE_DIRECTORY").map(Paths.get(_)).getOrElse(Paths.get("."))
-    new Recorder(dir.resolve("viz").resolve(s"$year-day$day.jsonl"), every, math.max(2, budget), port)
+    new Recorder(dir.resolve("viz").resolve(s"$year-day$day.jsonl.gz"), every, math.max(2, budget), port)
+  }
+
+  /** `x.jsonl` for `x.jsonl.gz`. */
+  private[aoc] def plain(gz: Path): Path = gz.resolveSibling(gz.getFileName.toString.stripSuffix(".gz"))
+
+  /** The lines of a recording, gzipped (`.gz`, or starting with gzip's magic bytes) or not. */
+  private[aoc] def readLines(file: Path): Vector[String] = {
+    val raw = new java.io.BufferedInputStream(Files.newInputStream(file))
+    raw.mark(2)
+    val gzipped = raw.read() == 0x1f && raw.read() == 0x8b
+    raw.reset()
+    val in = new BufferedReader(new InputStreamReader(if (gzipped) new GZIPInputStream(raw, 1 << 16) else raw, StandardCharsets.UTF_8))
+    try Iterator.continually(in.readLine()).takeWhile(_ != null).filter(_.nonEmpty).toVector finally in.close()
   }
 
   /** Starts a line of a recording that holds one section's metrics rather than a frame. */
@@ -693,7 +799,7 @@ object Viz {
 
   /** Serves the frames of a recorded run. */
   def replay(file: Path, port: Int): Server = {
-    val all = Files.readAllLines(file, StandardCharsets.UTF_8).asScala.filter(_.nonEmpty).toVector
+    val all = readLines(file)
     def side(prefix: String) = {
       val ls = all.filter(_.startsWith(prefix))
       if (ls.isEmpty) None else Some((1L, ls.map(l => l.substring(prefix.length, l.length - 1)).mkString("[", ",", "]")))
@@ -770,9 +876,18 @@ object Viz {
       respond(ex, 200, "application/json", body.toString.getBytes(StandardCharsets.UTF_8))
     }
 
-    private[this] def respond(ex: HttpExchange, status: Int, contentType: String, body: Array[Byte]): Unit = {
+    private[this] def respond(ex: HttpExchange, status: Int, contentType: String, raw: Array[Byte]): Unit = {
       ex.getResponseHeaders.set("Content-Type", contentType)
       ex.getResponseHeaders.set("Cache-Control", "no-store")
+      // Frames compress 5-12x; worth it even on localhost for big recordings.
+      val gzip = raw.length > 1024 && Option(ex.getRequestHeaders.getFirst("Accept-Encoding")).exists(_.contains("gzip"))
+      val body = if (!gzip) raw else {
+        val bytes = new ByteArrayOutputStream(raw.length / 4)
+        val z = new GZIPOutputStream(bytes)
+        try z.write(raw) finally z.close()
+        ex.getResponseHeaders.set("Content-Encoding", "gzip")
+        bytes.toByteArray
+      }
       ex.sendResponseHeaders(status, body.length.toLong)
       val os = ex.getResponseBody
       try os.write(body) finally os.close()
@@ -799,11 +914,14 @@ object Viz {
   }
 }
 
-/** Replays a recorded run: `bazel run //src/main/scala/aoc:viz -- viz/2026-day9.jsonl`. */
+/** Replays a recorded run: `bazel run //src/main/scala/aoc:viz -- viz/2026-day9.jsonl.gz`. */
 object VizReplay {
   def main(args: Array[String]): Unit = {
     val dir = sys.env.get("BUILD_WORKING_DIRECTORY").map(Paths.get(_)).getOrElse(Paths.get("."))
-    val file = dir.resolve(args.headOption.getOrElse(sys.error("usage: viz <file.jsonl> [port]")))
+    val named = dir.resolve(args.headOption.getOrElse(sys.error("usage: viz <file.jsonl.gz> [port]")))
+    // Recordings are gzipped now; accept the old name too.
+    val gz = named.resolveSibling(named.getFileName.toString + ".gz")
+    val file = if (!Files.exists(named) && Files.exists(gz)) gz else named
     val port = args.lift(1).flatMap(_.toIntOption).getOrElse(8099)
     val server = Viz.replay(file, port)
     println(s"Replaying $file at ${server.url} (Ctrl-C to stop)")

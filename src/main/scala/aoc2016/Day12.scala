@@ -12,6 +12,7 @@ class Day12 extends NewDay(2016, 12) {
       var ep = 0
       val registers = mutable.Map("a" -> 0, "b" -> 0, "c" -> 0, "d" -> 0)
       while (ep < in.length) {
+        viz.table(registers.toSeq.sorted :+ ("ep" -> ep), listing = in, at = ep)
         in(ep) match {
           case cpy(amount: String, reg: String) =>
             if (amount == "a" || amount == "b" || amount == "c" || amount == "d") {
@@ -40,6 +41,7 @@ class Day12 extends NewDay(2016, 12) {
             }
         }
       }
+      viz.table(registers.toSeq.sorted :+ ("ep" -> ep), "halted", listing = in, at = ep)
       registers("a").toString
     }
   }
@@ -49,6 +51,7 @@ class Day12 extends NewDay(2016, 12) {
       var ep = 0
       val registers = mutable.Map("a" -> 0, "b" -> 0, "c" -> 1, "d" -> 0)
       while (ep < in.length) {
+        viz.table(registers.toSeq.sorted :+ ("ep" -> ep), listing = in, at = ep)
         in(ep) match {
           case cpy(amount: String, reg: String) =>
             if (amount == "a" || amount == "b" || amount == "c" || amount == "d") {
@@ -77,6 +80,7 @@ class Day12 extends NewDay(2016, 12) {
             }
         }
       }
+      viz.table(registers.toSeq.sorted :+ ("ep" -> ep), "halted", listing = in, at = ep)
       registers("a").toString
     }
   }
