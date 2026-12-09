@@ -169,14 +169,14 @@ the primitive examples above:
 | 2023/21 step counter | part 1's parity checkerboard; part 2's flood across the tiled garden as a growing diamond (`viz.layers`) |
 | 2023/23 long walk | every hike the part 1 DFS completes, with the longest so far and a stack-size chart (part 2 is too slow to record) |
 | 2024/20 race condition | the racer's trail along the track, with the cheat exits worth taking from each position |
+| 2017/22 virus carrier | infected (and, in part 2, weakened/flagged) nodes spreading around the carrier. Part 2 is 10M bursts: record with `-viz.frames=2000` (25 s, 48 MB; the default 10,000 takes 2 min and 107 MB) |
+| 2020/24 hex tiles | each flip, then 100 days of the hex Game of Life on a staggered lattice, with a black-tiles chart |
 
 Days with a Python solution in the repo (`git ls-files '*.py'`) are skipped:
 their Scala is likely not the version that worked.
 
 Candidates still to do:
 
-- 2017/22 virus carrier, 2020/24 hex tiles: sparse grids, so `viz.points`/`viz.layers`
-  (hex needs axial coordinates mapped to offset rows).
 - 2023/22 sand slabs: 3-D, so waits on `voxels` (or a side-on projection as points).
 - 2018/17 reservoir: deliberately left alone, since it's still being solved.
 - 2018/18, 2018/20, 2018/22 and 2019/18, 2019/20, 2019/24 aren't in the repo.

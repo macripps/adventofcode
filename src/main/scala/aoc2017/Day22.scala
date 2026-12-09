@@ -42,6 +42,8 @@ class Day22 extends NewDay(2017, 22) {
           case Direction.South => c = c.copy(y = c.y + 1)
           case Direction.West => c = c.copy(x = c.x - 1)
         }
+        // Views, so only the sampled frames pay for the filtering.
+        viz.layers(Seq("infected" -> grid.view.filter(_._2).keys), label = s"$infections infections", highlight = Seq(c))
       }
       infections.toString
     }
@@ -90,6 +92,8 @@ class Day22 extends NewDay(2017, 22) {
           case Direction.South => c = c.copy(y = c.y + 1)
           case Direction.West => c = c.copy(x = c.x - 1)
         }
+        viz.layers(Seq(1 -> "weakened", 2 -> "infected", 3 -> "flagged").map { case (s, name) => name -> grid.view.filter(_._2 == s).keys },
+          label = s"$infections infections", highlight = Seq(c))
       }
       infections.toString
     }

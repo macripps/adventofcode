@@ -16,6 +16,7 @@ class Day24 extends NewDay(2020, 24) {
         } else {
           tiles.add(p)
         }
+        viz.layers(Seq("black" -> tiles.view.map(onScreen)), label = s"flipped ${l.take(30)}…: ${tiles.size} black", highlight = Seq(onScreen(p)))
       }
       tiles.size.toString
     }
@@ -33,7 +34,8 @@ class Day24 extends NewDay(2020, 24) {
         }
       }
 
-      (1 to 100).foreach { _ =>
+      viz.layers(Seq("black" -> blackTiles.view.map(onScreen)), label = s"day 0: ${blackTiles.size} black")
+      (1 to 100).foreach { day =>
         val positionsToCheck = blackTiles ++ blackTiles.flatMap(_.neighbours)
         val toFlipToWhite = mutable.Set[Point]()
         val toFlipToBlack = mutable.Set[Point]()
@@ -55,6 +57,8 @@ class Day24 extends NewDay(2020, 24) {
         toFlipToWhite.foreach { t =>
           blackTiles.remove(t)
         }
+        viz.metric("black tiles", blackTiles.size)
+        viz.layers(Seq("black" -> blackTiles.view.map(onScreen)), label = s"day $day: ${blackTiles.size} black")
       }
 
       blackTiles.size.toString
@@ -78,6 +82,14 @@ object Day24 {
     }
   }
 
+
+  /**
+   * Cube coordinates onto a grid for drawing: east is two cells right, and each row
+   * down shifts half a tile (one cell) and sits two cells lower, so the tiles form a
+   * staggered hex lattice in roughly the right proportions (true rows are √3/2 of a
+   * tile apart, i.e. 1.73 cells here).
+   */
+  def onScreen(p: Point): (Int, Int) = (2 * p.r + p.b, -2 * p.b)
 
   def toPoint(l: String): Point = {
     var r = 0
