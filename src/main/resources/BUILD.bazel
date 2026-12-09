@@ -7,3 +7,11 @@ java_library(
     resource_strip_prefix = "src/main/resources",
     visibility = ["//visibility:public"],
 )
+
+# The page served by aoc.Viz, at aoc/viz/index.html on the classpath.
+java_library(
+    name = "viz_assets",
+    resources = ["aoc/viz/index.html"],
+    resource_strip_prefix = "src/main/resources",
+    visibility = ["//visibility:public"],
+)

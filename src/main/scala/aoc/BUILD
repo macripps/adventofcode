@@ -1,3 +1,4 @@
+load("@rules_java//java:defs.bzl", "java_binary")
 load("@rules_scala//scala:scala.bzl", "scala_library", "scala_binary")
 
 scala_library(
@@ -12,6 +13,7 @@ scala_library(
         "Search.scala",
         "Strings.scala",
         "Telemetry.scala",
+        "Viz.scala",
     ],
     deps = [
         "@maven//:com_google_inject_guice",
@@ -37,6 +39,7 @@ scala_library(
     ],
     runtime_deps = [
         "//src/main/resources:logback_config",
+        "//src/main/resources:viz_assets",
         "@maven//:io_opentelemetry_opentelemetry_exporter_otlp",
     ],
     visibility = [
@@ -78,4 +81,11 @@ scala_binary(
     runtime_deps = [
         "@maven//:ch_qos_logback_logback_classic",
     ],
+)
+
+# Replays a recorded run: bazel run //src/main/scala/aoc:viz -- viz/2026-day9.jsonl
+java_binary(
+    name = "viz",
+    main_class = "aoc.VizReplay",
+    runtime_deps = [":aoc"],
 )

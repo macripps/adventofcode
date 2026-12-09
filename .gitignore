@@ -10,3 +10,4 @@ bazel-*
 # Please don't include the input in the repo
 *.input
 
+/viz/

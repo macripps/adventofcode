@@ -67,6 +67,65 @@ running, each run prints a few one-line export errors; set
 `OTEL_SDK_DISABLED=true` to turn telemetry off. Other standard `OTEL_*`
 variables (such as `OTEL_EXPORTER_OTLP_ENDPOINT`) work too.
 
+## Visualisation
+
+Solutions can show a grid in the browser as it changes. Call `viz.grid` as
+often as you like, for example on every step of a search:
+
+```scala
+viz.grid(grid, label = s"steps $steps", highlight = Seq(next))
+```
+
+Then run the day with `-viz`:
+
+```bash
+bazel run //src/main/scala/aoc2026:Day9 -- -viz
+```
+
+The viewer opens at <http://localhost:8099> and follows the run live. Pipe
+characters (`-|F7LJ` and box-drawing characters) are drawn as lines, `#` as
+walls, `.` as dots, and any other character as a letter. You can scrub back and
+forth, play at different speeds, zoom with the scroll wheel, drag to pan, and
+double-click to fit.
+
+The **Colour** menu picks how cells are coloured:
+
+- **By joined piece** (the default for pipe grids): every run of connected
+  pipe gets its own colour, and when two runs join they share one, so you can
+  watch pieces grow and merge.
+- **By change** (the default for other grids): cells the solution changed are
+  coloured differently from the cells it started with, and the latest changes
+  stand out.
+
+`viz` does nothing without `-viz`, and it's always off during tests. Each part
+starts a new section. Frames are sampled by call count, not by time, so they
+are evenly spaced through the work however fast it runs. By default every call
+is kept until a part has 10,000 frames; then every other frame is merged away
+and every second call is kept from then on, and so on. A short run is recorded
+step by step, and a long one becomes an even fast-forward: a 1.6-million-step
+search on a 10×10 test grid came out as 6,433 frames (one every 256 steps) in
+about 1 MB. The position line shows which step each frame came from. Each frame
+stores only the cells that changed.
+
+| Flag | Default | |
+| --- | --- | --- |
+| `-viz` | off | Record and serve |
+| `-viz.every` | 0 | Keep every Nth `viz` call; `0` keeps them all, thinning evenly to stay within `-viz.frames` |
+| `-viz.frames` | 10000 | Most frames kept per part when `-viz.every` is 0 |
+| `-viz.port` | 8099 | Viewer port; `0` picks a free one |
+| `-viz.hold` | true | Keep serving after the run until Ctrl-C |
+| `-viz.open` | true | Open the viewer in the browser |
+
+Each run is also saved to `viz/<year>-day<day>.jsonl` (gitignored). To watch
+it again:
+
+```bash
+bazel run //src/main/scala/aoc:viz -- viz/2026-day9.jsonl
+```
+
+The code is in [`Viz.scala`](src/main/scala/aoc/Viz.scala) and the viewer page
+in [`src/main/resources/aoc/viz/index.html`](src/main/resources/aoc/viz/index.html).
+
 ## Automation
 
 This repo does follow the automation guidelines on the

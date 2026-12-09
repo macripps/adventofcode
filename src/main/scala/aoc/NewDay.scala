@@ -12,6 +12,12 @@ import scala.util.control.NonFatal
 abstract class NewDay(year: Int, day: Int) extends App with AdventDSL {
   val debug = flag("debug", false, "enable debug mode")
   val parts = flag("part", Seq(1,2), "parts to run")
+  val vizOn = flag("viz", false, "record viz.grid(...) calls and show them in the browser")
+  val vizPort = flag("viz.port", 8099, "port for the viz viewer (0 picks a free one)")
+  val vizEvery = flag("viz.every", 0, "keep every Nth viz call; 0 keeps them all, thinning evenly to stay within -viz.frames")
+  val vizFrames = flag("viz.frames", 10000, "most frames kept per part when -viz.every is 0")
+  val vizHold = flag("viz.hold", true, "keep serving the viewer after the run finishes, until Ctrl-C")
+  val vizOpen = flag("viz.open", true, "open the viewer in the browser")
 
   init {
     val telemetry = Telemetry.init(Attributes.of(Telemetry.Year, year.toString, Telemetry.Day, day.toString))
@@ -41,18 +47,41 @@ abstract class NewDay(year: Int, day: Int) extends App with AdventDSL {
     debug.let(true) { executes(part)(inputs) }
   }
 
+  /**
+   * Where solutions send grids to visualise: `viz.grid(grid, highlight = Seq(pos))`.
+   * Does nothing unless the day is run with `-viz`, and is always off during tests.
+   */
+  protected[this] def viz: Viz = currentViz
+  private[this] var currentViz: Viz = Viz.Off
+
   override def run(): Unit = {
+    val recorder = if (vizOn()) Some(Viz.record(year, day, vizPort(), vizEvery(), vizFrames())) else None
+    recorder.foreach { r =>
+      info(s"viz: ${r.url} (recording to ${r.path})")
+      if (vizOpen()) Viz.open(r.url)
+    }
+
     trace(s"${year}.${day}") {
       val input = trace("parse_input") {
         readFileToIterable("day" + day + ".input").toArray
       }
 
-      runPart(1, input)
-      runPart(2, input)
+      runPart(1, input, recorder)
+      runPart(2, input, recorder)
+    }
+
+    recorder.foreach { r =>
+      r.finish()
+      info(s"viz: recorded ${r.frameCount} frames to ${r.path}")
+      if (vizHold()) {
+        info(s"viz: still serving ${r.url}, press Ctrl-C to stop")
+        r.hold()
+      }
+      r.stop()
     }
   }
 
-  private[this] def runPart(part: Int, input: Array[String]): Unit = {
+  private[this] def runPart(part: Int, input: Array[String], recorder: Option[Viz.Recorder]): Unit = {
     trace(s"part_$part", Attributes.of(Telemetry.Part, Long.box(part.toLong))) {
       if (executes.contains(part) && parts().contains(part)) {
         val partSpan = Span.current()
@@ -62,7 +91,15 @@ abstract class NewDay(year: Int, day: Int) extends App with AdventDSL {
 
         if (testsPass) {
           val result = phase(part, "execute") {
-            executes(part)(input)
+            recorder.foreach { r =>
+              r.section(s"$year day $day part $part")
+              currentViz = r
+            }
+            try executes(part)(input)
+            finally {
+              recorder.foreach(_.flush())
+              currentViz = Viz.Off
+            }
           }
           partSpan.setAttribute(Telemetry.Answer, result.toString)
           info(String.format("%d.%d.%d: %s", year, day, part, result.toString))
