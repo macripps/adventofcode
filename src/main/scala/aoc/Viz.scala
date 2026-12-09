@@ -112,6 +112,28 @@ sealed trait Viz {
   def table(rows: => Seq[(String, Any)], label: String = "", highlight: Iterable[String] = Nil, listing: collection.Seq[String] = Nil, at: Int = -1): Unit
 
   /**
+   * Offers rows of inclusive intervals on a shared number line, such as firewall
+   * rules or seed ranges, one row per name. `domain` fixes the axis so it doesn't
+   * jump between frames; without it the axis fits the frame. `highlight` names
+   * rows to draw in the highlight colour. Only read for frames that are kept.
+   */
+  def ranges(rows: => Seq[(String, Iterable[(Long, Long)])], label: String = "", highlight: Iterable[String] = Nil, domain: Option[(Long, Long)] = None): Unit
+
+  /**
+   * Sets the fixed picture behind this section's [[shapes]], such as a puzzle's
+   * polygon or sensors: sent once, not with every frame.
+   */
+  def backdrop(shapes: Seq[Viz.Shape]): Unit
+
+  /**
+   * Offers geometry in real coordinates (y down), for puzzles too big to draw as
+   * a grid, drawn over the section's [[backdrop]]. Each shape's layer picks its
+   * colour; `highlight` names layers to draw in the highlight colour. Only read
+   * for frames that are kept.
+   */
+  def shapes(shapes: => Seq[Viz.Shape], label: String = "", highlight: Iterable[String] = Nil): Unit
+
+  /**
    * Records a number to chart over time: queue size, best so far, cells left.
    * Unlike frames, every call is kept; a long series is merged into buckets
    * (keeping each bucket's min, max and last value) so it stays under
@@ -150,6 +172,45 @@ object Viz {
 
   /** Most items of a [[Viz.ring]] that are drawn, counting from the current one. */
   val RingShown: Int = 120
+
+  /** Most intervals of one [[Viz.ranges]] row that are kept. */
+  val RangesShown: Int = 2000
+
+  /** Geometry for [[Viz.shapes]] and [[Viz.backdrop]], in puzzle coordinates. */
+  sealed trait Shape { def layer: String }
+  object Shape {
+    final case class Poly(points: Seq[(Double, Double)], layer: String = "", closed: Boolean = true) extends Shape
+    final case class Rect(x0: Double, y0: Double, x1: Double, y1: Double, layer: String = "") extends Shape
+    /** Everything within Manhattan distance `r` of the centre. */
+    final case class Diamond(cx: Double, cy: Double, r: Double, layer: String = "") extends Shape
+    final case class Line(x0: Double, y0: Double, x1: Double, y1: Double, layer: String = "") extends Shape
+    final case class Dot(x: Double, y: Double, layer: String = "") extends Shape
+  }
+
+  /** Shapes as JSON: `{"layers": [names], "items": [[kind, layer, numbers...], ...]}`. */
+  private def shapesJson(sb: java.lang.StringBuilder, shapes: Seq[Shape]): Unit = {
+    val layers = mutable.LinkedHashMap[String, Int]()
+    shapes.foreach(s => layers.getOrElseUpdate(s.layer, layers.size))
+    sb.append("{\"layers\":[")
+    layers.keys.zipWithIndex.foreach { case (n, i) => if (i > 0) sb.append(','); str(sb, n) }
+    sb.append("],\"items\":[")
+    def nums(xs: Double*): Unit = xs.foreach { x => sb.append(','); num(sb, x) }
+    shapes.zipWithIndex.foreach { case (s, i) =>
+      if (i > 0) sb.append(',')
+      val l = layers(s.layer)
+      s match {
+        case Shape.Poly(pts, _, closed) =>
+          sb.append("[\"p\",").append(l).append(',').append(if (closed) 1 else 0)
+          pts.foreach { case (x, y) => nums(x, y) }
+        case Shape.Rect(x0, y0, x1, y1, _) => sb.append("[\"r\",").append(l); nums(x0, y0, x1, y1)
+        case Shape.Diamond(cx, cy, r, _) => sb.append("[\"d\",").append(l); nums(cx, cy, r)
+        case Shape.Line(x0, y0, x1, y1, _) => sb.append("[\"l\",").append(l); nums(x0, y0, x1, y1)
+        case Shape.Dot(x, y, _) => sb.append("[\"o\",").append(l); nums(x, y)
+      }
+      sb.append(']')
+    }
+    sb.append("]}")
+  }
 
   /** How to read coordinates from a point type, so `points` takes `Point`, `LongPoint` and tuples alike. */
   trait XY[T] {
@@ -256,6 +317,9 @@ object Viz {
     override def bars(values: Seq[(String, Double)], label: String, highlight: Iterable[String]): Unit = ()
     override def ring[T](items: Iterable[T], label: String, highlight: Iterable[Int], total: Int): Unit = ()
     override def table(rows: => Seq[(String, Any)], label: String, highlight: Iterable[String], listing: collection.Seq[String], at: Int): Unit = ()
+    override def ranges(rows: => Seq[(String, Iterable[(Long, Long)])], label: String, highlight: Iterable[String], domain: Option[(Long, Long)]): Unit = ()
+    override def backdrop(shapes: Seq[Viz.Shape]): Unit = ()
+    override def shapes(shapes: => Seq[Viz.Shape], label: String, highlight: Iterable[String]): Unit = ()
     override protected def recordMetric(name: String, value: Double): Unit = ()
     override def section(title: String): Unit = ()
     override def flush(): Unit = ()
@@ -455,6 +519,8 @@ object Viz {
     private[this] val nodeStates = ArrayBuffer[String]()
     // Graph structures by section, as JSON.
     private[this] val graphSections = mutable.LinkedHashMap[String, String]()
+    // Shape backdrops by section, as JSON; sent alongside the graph structures.
+    private[this] val backdropSections = mutable.LinkedHashMap[String, String]()
     private[this] var graphsVersion = 0L
 
     // Metric series by section, then by name, in the order first seen.
@@ -566,6 +632,51 @@ object Viz {
           sb.append("],\"at\":").append(at)
         }
         (blank, Array.emptyIntArray, "", sb.append("}}").toString)
+      })
+
+    override def ranges(rowsNow: => Seq[(String, Iterable[(Long, Long)])], label: String, highlight: Iterable[String], domain: Option[(Long, Long)]): Unit =
+      offer(label, () => {
+        val rows = rowsNow
+        val marked = highlight.toSet
+        val sb = new java.lang.StringBuilder(256).append("{\"ranges\":{\"names\":[")
+        rows.iterator.zipWithIndex.foreach { case ((n, _), i) => if (i > 0) sb.append(','); str(sb, n) }
+        sb.append("],\"rows\":[")
+        val totals = rows.iterator.zipWithIndex.map { case ((_, rs), i) =>
+          if (i > 0) sb.append(',')
+          sb.append('[')
+          var n = 0
+          rs.foreach { case (a, b) =>
+            if (n < RangesShown) { if (n > 0) sb.append(','); sb.append(a).append(',').append(b) }
+            n += 1
+          }
+          sb.append(']')
+          n
+        }.toVector
+        sb.append("],\"totals\":[").append(totals.mkString(",")).append("],\"hl\":[")
+        var first = true
+        rows.iterator.zipWithIndex.foreach { case ((n, _), i) => if (marked(n)) { if (!first) sb.append(','); first = false; sb.append(i) } }
+        sb.append(']')
+        domain.foreach { case (lo, hi) => sb.append(",\"domain\":[").append(lo).append(',').append(hi).append(']') }
+        (blank, Array.emptyIntArray, "", sb.append("}}").toString)
+      })
+
+    override def backdrop(shapes: Seq[Viz.Shape]): Unit = synchronized {
+      val sb = new java.lang.StringBuilder("{\"section\":")
+      str(sb, sectionTitle)
+      sb.append(",\"backdrop\":")
+      shapesJson(sb, shapes)
+      backdropSections(sectionTitle) = sb.append('}').toString
+      graphsVersion += 1
+    }
+
+    override def shapes(shapesNow: => Seq[Viz.Shape], label: String, highlight: Iterable[String]): Unit =
+      offer(label, () => {
+        val sb = new java.lang.StringBuilder(256).append("{\"shapes\":")
+        shapesJson(sb, shapesNow)
+        sb.setLength(sb.length - 1) // reopen the shapes object to add the highlight
+        sb.append(",\"hl\":[")
+        highlight.iterator.zipWithIndex.foreach { case (n, i) => if (i > 0) sb.append(','); str(sb, n) }
+        (blank, Array.emptyIntArray, "", sb.append("]}}").toString)
       })
 
     private[this] def offer(label: String, frame: () => (Array[Array[Char]], Array[Int], String, String)): Unit = {
@@ -721,7 +832,7 @@ object Viz {
 
     override def graphs(since: Long): Option[(Long, String)] = synchronized {
       if (since == graphsVersion) None
-      else Some((graphsVersion, graphSections.values.mkString("[", ",", "]")))
+      else Some((graphsVersion, (graphSections.values ++ backdropSections.values).mkString("[", ",", "]")))
     }
 
     private[this] def metricSection(sb: java.lang.StringBuilder, title: String, series: mutable.LinkedHashMap[String, Series]): Unit = {
@@ -747,7 +858,7 @@ object Viz {
       try {
         frames.foreach { f => out.write(f.json); out.newLine() }
         // Graphs and metrics go last, one line per section, marked so readers can tell them from frames.
-        graphSections.values.foreach { g => out.write(GraphPrefix + g + "}"); out.newLine() }
+        (graphSections.values ++ backdropSections.values).foreach { g => out.write(GraphPrefix + g + "}"); out.newLine() }
         metricSections.foreach { case (title, series) =>
           val sb = new java.lang.StringBuilder(MetricsPrefix)
           metricSection(sb, title, series)

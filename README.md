@@ -167,6 +167,30 @@ rows are only read for frames that are kept, so calling `table` on every
 instruction is cheap. 2016 day 12 (assembunny) and 2024 day 17 (the 3-bit
 computer, and part 2's digit-by-digit search) are wired up as examples.
 
+### Ranges and shapes
+
+For intervals on a number line, one row per name:
+
+```scala
+viz.ranges(Seq("rules" -> rules, "allowed" -> gaps), domain = Some((0L, 4294967295L)))
+```
+
+For geometry too big for a grid, in puzzle coordinates (y down):
+
+```scala
+import aoc.Viz.Shape
+viz.backdrop(sensors.map { case (s, r) => Shape.Diamond(s.x, s.y, r, "sensor range") })
+viz.shapes(Seq(Shape.Line(x0, y, x, y, "scanned"), Shape.Dot(x, y, "scan")), highlight = Seq("scan"))
+```
+
+`Shape` has `Poly`, `Rect`, `Diamond`, `Line` and `Dot`, each with a layer name
+that picks its colour. The `backdrop` is sent once per section and drawn faintly
+behind every frame; the view fits the whole section and can be zoomed and
+panned. Both `ranges` and `shapes` take their rows by-name, so they cost nothing
+without `-viz`. 2016 day 20 (firewall rules), 2023 day 18 (the lagoon), 2025 day
+9 (rectangles inside the tile loop) and 2022 day 15 part 1 (sensors) are wired up
+as examples.
+
 ### Charts
 
 For anything that isn't a grid, or alongside one, `viz.metric` charts a number

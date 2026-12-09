@@ -12,10 +12,10 @@ solution holds its state rather than by what the puzzle says:
 |---|---|---|---|
 | Dense char grid (`Array[Array[Char]]`, lines) | ~45 | 2023/10 pipes, 2024/6 guard, 2018/15 goblins, 2026/9 | yes: `viz.grid` |
 | Sparse / unbounded points (`Set[Point]`, `Map[Point, _]`) | ~25 | 2022/14 sand, 2022/17 tetris, 2022/9 rope, 2022/23 elves, 2024/14 robots, 2021/25 | no: has to be converted to a padded array first, and bounds move |
-| Huge-coordinate geometry (lines, polygons, diamonds) | ~10 | 2022/15 sensors, 2023/18 lagoon, 2025/9 tiles, 2018/23 nanobots, 2026/6 trilateration | no: too big to rasterise |
+| Huge-coordinate geometry (lines, polygons, diamonds) | ~10 | 2022/15 sensors, 2023/18 lagoon, 2025/9 tiles, 2018/23 nanobots, 2026/6 trilateration | yes: `viz.shapes` over a `viz.backdrop` |
 | Graphs with named nodes | ~25 | 2022/16 valves, 2023/20 pulses, 2023/25 wire cut, 2024/23 LAN, 2024/24 adder, 2021/12 caves, 2025/11 reactor | no |
 | State-space search (non-spatial states) | ~10 | 2022/19 blueprints, 2015/22 wizard, 2016/11 RTG, 2021/23 amphipods | no |
-| Intervals / number lines | ~15 | 2023/5 seeds, 2016/20 firewall, 2025/5 ranges, 2023/19 workflows, 2021/22 cuboids | no |
+| Intervals / number lines | ~15 | 2023/5 seeds, 2016/20 firewall, 2025/5 ranges, 2023/19 workflows, 2021/22 cuboids | yes: `viz.ranges` |
 | Circular lists | ~8 | 2018/9 marbles, 2020/23 crab cups, 2017/10 knot hash, 2017/17 spinlock, 2022/20 mixing, 2025/1 dial | yes: `viz.ring` |
 | 1-D strips and strings | ~12 | 2024/9 disk blocks, 2018/5 polymer, 2016/16 dragon curve, 2015/10 look-and-say, 2026/8 | partly (a one-row grid) |
 | Counts that explode (histograms) | ~6 | 2021/6 lanternfish, 2021/14 polymer pairs, 2024/11 stones | yes: `viz.bars` |
@@ -134,8 +134,14 @@ Old recordings (no `p`) are read as a single `grid` panel, so existing
    values with changes since the last frame marked, and an optional program listing
    with the current line. Its rows are by-name, so a call per instruction costs
    nothing measurable without `-viz`. Examples: 2016/12, 2024/17.
-5. **`ranges`, `shapes`.** Fewer days, but the huge-coordinate puzzles have no
-   other way to be seen.
+5. **`ranges`, `shapes`.** Done. `ranges` draws rows of inclusive intervals on
+   a shared axis (fixed with `domain`); example 2016/20. `shapes` draws polygons,
+   rectangles, diamonds, lines and dots in puzzle coordinates, fitted to the whole
+   section so the view holds still, with a fixed `backdrop` sent once per section
+   as side data beside the graph structures. Examples: 2023/18 (the lagoon
+   traced), 2025/9 (candidate rectangles against the tile loop), 2022/15 part 1
+   (sensor diamonds and the scan row). Skipped: 2023/5 part 2 and 2022/15 part 2,
+   which credit other people's solutions.
 6. **`voxels`.** Fewest days, most rendering work.
 
 Pure-maths days are left out on purpose: there's nothing to step through.

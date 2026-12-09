@@ -1,6 +1,7 @@
 package aoc2022
 
 import aoc.NewDay
+import aoc.Viz.Shape
 
 import scala.collection.mutable
 import Day15._
@@ -29,7 +30,11 @@ class Day15 extends NewDay(2022, 15) {
       }
       val y = 2_000_000
       var impossible = 0L
+      viz.backdrop(sensorBeaconPairs.toSeq.flatMap { case (s, b) =>
+        Seq(Shape.Diamond(s.x, s.y, s.manhattanDistanceTo(b), "sensor range"), Shape.Dot(s.x, s.y, "sensor"), Shape.Dot(b.x, b.y, "beacon"))
+      })
       (minX to maxX).foreach { x =>
+        viz.shapes(Seq(Shape.Line(minX, y, x, y, "row scanned"), Shape.Dot(x, y, "scanning")), "scanning row 2,000,000", Seq("scanning"))
         val pt = aoc.Point(x, y)
         if (!beacons.contains(pt)) {
           if (sensorBeaconPairs.exists(p =>

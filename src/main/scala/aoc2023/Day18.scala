@@ -1,6 +1,9 @@
 package aoc2023
 
-import aoc.{Direction, LongPoint, NewDay, Point}
+import aoc.{Direction, LongPoint, NewDay, Point, Viz}
+import aoc.Viz.Shape
+
+import scala.collection.mutable
 
 class Day18 extends NewDay(2023, 18) {
   part(1) {
@@ -75,12 +78,18 @@ class Day18 extends NewDay(2023, 18) {
     var current = LongPoint(0L, 0L)
     var discrim = 0L
     var len = 0L
-    instructions.foreach { case (direction, num) =>
+    val corners = mutable.ArrayBuffer((0.0, 0.0))
+    instructions.zipWithIndex.foreach { case ((direction, num), i) =>
       val last = current
       current = current.go(direction, num)
       len = len + num
       discrim = discrim + (current.x - last.x) * (current.y + last.y)
+      corners += ((current.x.toDouble, current.y.toDouble))
+      val here = current
+      viz.shapes(Seq(Shape.Poly(corners.toSeq, "trench", closed = false), Shape.Dot(here.x.toDouble, here.y.toDouble, "digger")),
+        s"dig ${i + 1} of ${instructions.length}: $direction $num", Seq("digger"))
     }
+    viz.shapes(Seq(Shape.Poly(corners.toSeq, "lagoon")), s"lagoon: ${(discrim / 2).abs + (len / 2) + 1} cubic metres")
     (discrim / 2) + (len / 2) + 1
   }
 

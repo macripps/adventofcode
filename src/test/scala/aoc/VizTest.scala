@@ -297,6 +297,33 @@ class VizBarsRingTest extends AnyFunSuite {
     assert(line.contains("\"table\":{\"keys\":[\"a\"],\"values\":[\"1\"],\"hl\":[]}}"))
   }
 
+  test("ranges carry each row's intervals, totals, highlight and domain") {
+    val line = record(1, 1000)(_.ranges(Seq("rules" -> Seq((0L, 5L), (9L, 4294967295L)), "gaps" -> Nil), highlight = Seq("gaps"), domain = Some((0L, 4294967295L)))).head
+    assert(line.contains("\"x\":{\"ranges\":{\"names\":[\"rules\",\"gaps\"],\"rows\":[[0,5,9,4294967295],[]],\"totals\":[2,0],\"hl\":[1],\"domain\":[0,4294967295]}}"))
+  }
+
+  test("a long ranges row is cut short but its total is kept") {
+    val line = record(1, 1000)(_.ranges(Seq("many" -> (0L until 5000L).map(i => (2 * i, 2 * i))))).head
+    assert(line.contains(s"\"totals\":[5000]"))
+    assert(line.contains(s",${2 * (Viz.RangesShown - 1)},${2 * (Viz.RangesShown - 1)}]"))
+  }
+
+  test("shapes are written compactly, with layers numbered as first seen") {
+    import Viz.Shape._
+    val line = record(1, 1000)(_.shapes(Seq(Poly(Seq((0, 0), (4, 0), (4, 3)), "lagoon"), Rect(1, 1, 2, 2.5, "best"), Diamond(5, 5, 2, "lagoon"), Line(0, 1, 2, 3), Dot(7, 8, "best")), highlight = Seq("best"))).head
+    assert(line.contains("\"x\":{\"shapes\":{\"layers\":[\"lagoon\",\"best\",\"\"],\"items\":[[\"p\",0,1,0,0,4,0,4,3],[\"r\",1,1,1,2,2.5],[\"d\",0,5,5,2],[\"l\",2,0,1,2,3],[\"o\",1,7,8]],\"hl\":[\"best\"]}}"))
+  }
+
+  test("a backdrop is written once, as side data for its section") {
+    val lines = record(1, 1000) { v =>
+      v.backdrop(Seq(Viz.Shape.Dot(1, 2, "sensor")))
+      (1 to 3).foreach(i => v.shapes(Seq(Viz.Shape.Line(0, 0, i, 0, "scan")), label = s"$i"))
+    }
+    val side = lines.filter(_.startsWith(Viz.GraphPrefix))
+    assert(side === Seq("{\"graph\":{\"section\":\"s\",\"backdrop\":{\"layers\":[\"sensor\"],\"items\":[[\"o\",0,1,2]]}}}"))
+    assert(lines.count(_.contains("sensor")) === 1)
+  }
+
   test("thinning keeps each kept frame's own bars") {
     val lines = record(0, 4) { v => (0 until 40).foreach(i => v.bars(Seq("i" -> i), label = s"step $i")) }
     assert(lines.size <= 5)
