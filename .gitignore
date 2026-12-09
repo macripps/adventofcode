@@ -1,3 +1,4 @@
+.claude/worktrees
 .aspect/bazelrc/user.bazelrc
 .bsp/
 target/

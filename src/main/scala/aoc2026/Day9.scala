@@ -1,6 +1,6 @@
 package aoc2026
 
-import aoc.NewDay
+import aoc.{DisjointSet, Elem, NewDay}
 import aoc2026.Day9Main.{Blocked, ConnectionStatus, Forced, Free}
 
 import scala.collection.mutable
@@ -141,120 +141,117 @@ class Day9 extends NewDay(2026, 9) {
     execute { g =>
       val grid = g.map(_.toCharArray)
       // Fill in grid
-      val damagedTraces = mutable.Set[(Int, Int)]()
-      var totalTraces = 0
-      grid(0)(0) = 'F'
+      val ds = new DisjointSet()
+      val h = grid.length
+      val w = grid(0).length
+      val elems = Array.fill(h, w)(new Elem)
+      elems.foreach(_.foreach(ds.makeSet))
       grid.indices.foreach { y =>
         grid(y).indices.foreach { x =>
-          if (grid(y)(x) == '.') {
-            damagedTraces += ((x, y))
+          val ch = grid(y)(x)
+          if (leftConnectingTraces.contains(ch) && (x > 0)) {
+            ds.union(elems(y)(x), elems(y)(x - 1))
           }
-          if (grid(y)(x) != '#') {
-            totalTraces = totalTraces + 1
+          if (rightConnectingTraces.contains(ch) && (x < grid(y).length - 1)) {
+            ds.union(elems(y)(x), elems(y)(x + 1))
+          }
+          if (upConnectingTraces.contains(ch) && (y > 0)) {
+            ds.union(elems(y)(x), elems(y - 1)(x))
+          }
+          if (downConnectingTraces.contains(ch) && (y < grid.length - 1)) {
+            ds.union(elems(y)(x), elems(y + 1)(x))
           }
         }
       }
+
       var madeChanges = true
       while (madeChanges) {
         madeChanges = false
-        val changesToMake = mutable.Set[(Int, Int, Char)]()
-        damagedTraces.foreach { case (x, y) =>
-          val (canConnectLeft, canConnectRight, canConnectUp, canConnectDown) = findConnections(grid, damagedTraces, x, y)
 
-          (canConnectLeft, canConnectRight, canConnectUp, canConnectDown) match {
-            case (Blocked, Blocked, Free | Forced, Free | Forced) => changesToMake += ((x, y, '|'))
-            case (Blocked, Free | Forced, Blocked, Free | Forced) => changesToMake += ((x, y, 'F'))
-            case (Blocked, Free | Forced, Free | Forced, Blocked) => changesToMake += ((x, y, 'L'))
-            case (Free | Forced, Blocked, Blocked, Free | Forced) => changesToMake += ((x, y, '7'))
-            case (Free | Forced, Blocked, Free | Forced, Blocked) => changesToMake += ((x, y, 'J'))
-            case (Free | Forced, Free | Forced, Blocked, Blocked) => changesToMake += ((x, y, '-'))
-            case (Forced, Forced, Blocked | Free, Blocked | Free) => changesToMake += ((x, y, '-'))
-            case (Forced, Blocked | Free, Forced, Blocked | Free) => changesToMake += ((x, y, 'J'))
-            case (Forced, Blocked | Free, Blocked | Free, Forced) => changesToMake += ((x, y, '7'))
-            case (Blocked | Free, Forced, Forced, Blocked | Free) => changesToMake += ((x, y, 'L'))
-            case (Blocked | Free, Forced, Blocked | Free, Forced) => changesToMake += ((x, y, 'F'))
-            case (Blocked | Free, Blocked | Free, Forced, Forced) => changesToMake += ((x, y, '|'))
-            case _ => // Can't resolve
-          }
-        }
-        madeChanges = changesToMake.nonEmpty
-        changesToMake.foreach { case (x, y, c) =>
-          damagedTraces -= ((x, y))
-          grid(y)(x) = c
-        }
-      }
+        grid.indices.foreach { y =>
+          grid(y).indices.foreach { x =>
+            if (grid(y)(x) == '.') {
+              var leftBlocked = x <= 0 || rightNonConnectingTraces.contains(grid(y)(x - 1))
+              var rightBlocked = x >= grid(y).length - 1 || leftNonConnectingTraces.contains(grid(y)(x + 1))
+              var upBlocked = y <= 0 || downNonConnectingTraces.contains(grid(y - 1)(x))
+              var downBlocked = y >= grid.length - 1 || upNonConnectingTraces.contains(grid(y + 1)(x))
+              val leftConnected = x > 0 && rightConnectingTraces.contains(grid(y)(x - 1))
+              val rightConnected = x < grid(y).length - 1 && leftConnectingTraces.contains(grid(y)(x + 1))
+              val upConnected = y > 0 && downConnectingTraces.contains(grid(y - 1)(x))
+              val downConnected = y < grid.length - 1 && upConnectingTraces.contains(grid(y + 1)(x))
+              val leftFree = x > 0 && (grid(y)(x - 1) == '.' || leftConnected)
+              val rightFree = x < grid(y).length - 1 && (grid(y)(x + 1) == '.' || rightConnected)
+              val upFree = y > 0 && (grid(y - 1)(x) == '.' || upConnected)
+              val downFree = y < grid.length - 1 && (grid(y + 1)(x) == '.' || downConnected)
 
-      println(damagedTraces.size)
+              if (x > 0 && !leftBlocked && !leftConnected && ds.connected(elems(y)(x), elems(y)(x - 1))) leftBlocked = true
+              if (x < grid(y).length - 1 && !rightBlocked && !rightConnected && ds.connected(elems(y)(x), elems(y)(x + 1))) rightBlocked = true
+              if (y > 0 && !upBlocked && !upConnected && ds.connected(elems(y)(x), elems(y - 1)(x))) upBlocked = true
+              if (y < grid.length - 1 && !downBlocked && !downConnected && ds.connected(elems(y)(x), elems(y + 1)(x))) downBlocked = true
 
-      val visited = Array.ofDim[Boolean](grid.length, grid(0).length)
+              var n: Option[Char] = None
 
-      def exits(piece: Char, enterDir: (Int, Int)): Option[(Int, Int)] = {
-        piece match {
-          case '-' if (enterDir._1 == -1 || enterDir._1 == 1) => Some(enterDir)
-          case '|' if (enterDir._2 == -1 || enterDir._2 == 1) => Some(enterDir)
-          case 'F' if (enterDir._1 == -1 || enterDir._2 == -1) => Some((-enterDir._2, -enterDir._1))
-          case 'L' if (enterDir._1 == -1 || enterDir._2 == 1) => Some((enterDir._2, enterDir._1))
-          case '7' if (enterDir._1 == 1 || enterDir._2 == -1) => Some((enterDir._2, enterDir._1))
-          case 'J' if (enterDir._1 == 1 || enterDir._2 == 1) => Some((-enterDir._2, -enterDir._1))
-          case _ => None
-        }
-      }
+              if (leftBlocked && upBlocked && rightFree && downFree) n = Some('F')
+              if (rightBlocked && upBlocked && leftFree && downFree) n = Some('7')
+              if (leftBlocked && downBlocked && rightFree && upFree) n = Some('L')
+              if (rightBlocked && downBlocked && leftFree && upFree) n = Some('J')
 
-      def go(pos: (Int, Int), dir: (Int, Int), totalSteps: Int): Boolean = {
-        val next = (pos._1 + dir._1, pos._2 + dir._2)
-        if (next._1 == 0 && next._2 == 0) totalSteps == totalTraces
-        else if (next._2 < 0 || next._2 > grid.length - 1 || next._1 < 0 || next._1 > grid(next._2).length - 1) false
-        else if (visited(next._2)(next._1)) false
-        else if (grid(next._2)(next._1) == '#') false
-        else {
-          visited(next._2)(next._1) = true
-          val prevCh = grid(next._2)(next._1)
-          val res = prevCh match {
-            case '.' =>
-              Seq('-', '|', '7', 'F', 'J', 'L').exists { ch =>
-                exits(ch, dir) match {
-                  case Some(newDir) =>
-                    grid(next._2)(next._1) = ch
-                    go(next, newDir, totalSteps + 1) || {
-                      grid(next._2)(next._1) = '.'
-                      false
-                    }
-                  case None => false
+              if (leftBlocked && rightBlocked && upConnected && downFree) n = Some('|')
+              if (leftBlocked && rightBlocked && upFree && downConnected) n = Some('|')
+              if (upBlocked && downBlocked && leftConnected && rightFree) n = Some('-')
+              if (upBlocked && downBlocked && leftFree && rightConnected) n = Some('-')
+
+              if (rightConnected && downConnected) n = Some('F')
+              if (leftConnected && downConnected) n = Some('7')
+              if (rightConnected && upConnected) n = Some('L')
+              if (leftConnected && upConnected) n = Some('J')
+
+              if (upConnected && downConnected) n = Some('|')
+              if (leftConnected && rightConnected) n = Some('-')
+
+              if (n.isDefined) {
+                madeChanges = true
+                grid(y)(x) = n.get
+                val ch = grid(y)(x)
+                if (leftConnectingTraces.contains(ch) && (x > 0)) {
+                  ds.union(elems(y)(x), elems(y)(x - 1))
+                }
+                if (rightConnectingTraces.contains(ch) && (x < grid(y).length - 1)) {
+                  ds.union(elems(y)(x), elems(y)(x + 1))
+                }
+                if (upConnectingTraces.contains(ch) && (y > 0)) {
+                  ds.union(elems(y)(x), elems(y - 1)(x))
+                }
+                if (downConnectingTraces.contains(ch) && (y < grid.length - 1)) {
+                  ds.union(elems(y)(x), elems(y + 1)(x))
                 }
               }
-            case ch =>
-              val e = exits(ch, dir)
-              if (e.isEmpty) false
-              else go(next, e.get, totalSteps + 1)
+            }
           }
-          if (!res) visited(next._2)(next._1) = false
-          res
         }
       }
-      var found = false
-      val t= new Thread(null, () => { found = go((0,0), (1, 0), 1) }, "dfs", 1L << 30)
-      t.start()
-      t.join()
 
       println(grid.map(_.mkString).mkString("\n"))
 
       // Calculate cost
-      if (found) {
-        var cost = 0L
-        grid.indices.foreach { y =>
-          grid(y).indices.foreach { x =>
-            cost = cost + (1 + (x * 1000) + y) * costOf(grid(y)(x))
-          }
+      var cost = 0L
+      grid.indices.foreach { y =>
+        grid(y).indices.foreach { x =>
+          cost = cost + (1 + (x * 1000) + y) * costOf(grid(y)(x))
         }
-        cost
-      } else -1L
+      }
+      cost
     }
   }
 
   private[this] val rightConnectingTraces = Set('F', '-', 'L')
+  private[this] val rightNonConnectingTraces = Set('#', '7', '|', 'J')
   private[this] val leftConnectingTraces = Set('7', '-', 'J')
+  private[this] val leftNonConnectingTraces = Set('#', 'F', '|', 'L')
   private[this] val downConnectingTraces = Set('F', '|', '7')
+  private[this] val downNonConnectingTraces = Set('#', 'L', '-', 'J')
   private[this] val upConnectingTraces = Set('L', '|', 'J')
+  private[this] val upNonConnectingTraces = Set('#', 'F', '-', '7')
 
   private[this] def findConnections(grid: Array[Array[Char]], damagedTraces: mutable.Set[(Int, Int)], x: Int, y: Int): (ConnectionStatus, ConnectionStatus, ConnectionStatus, ConnectionStatus) = {
     val canConnectLeft = if (x <= 0) {

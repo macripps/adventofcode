@@ -34,6 +34,10 @@ class DisjointSet {
     y.parent = Some(x)
     x.size = x.size + y.size
   }
+
+  def connected(t1: Elem, t2: Elem): Boolean = {
+    find(t1) == find(t2)
+  }
 }
 
 class Elem {
