@@ -77,6 +77,7 @@ class Day9 extends NewDay(2026, 9) {
           damagedTraces -= ((x, y))
           grid(y)(x) = c
         }
+        viz.grid(grid, s"${changesToMake.size} placed, ${damagedTraces.size} left", changesToMake.map { case (x, y, _) => (x, y) })
       }
 
       // Calculate cost
@@ -164,6 +165,7 @@ class Day9 extends NewDay(2026, 9) {
         }
       }
 
+      viz.grid(grid, "start")
       var madeChanges = true
       while (madeChanges) {
         madeChanges = false
@@ -191,6 +193,9 @@ class Day9 extends NewDay(2026, 9) {
 
               var n: Option[Char] = None
 
+              if (leftBlocked && rightBlocked) n = Some('|')
+              if (upBlocked && downBlocked) n = Some('-')
+
               if (leftBlocked && upBlocked && rightFree && downFree) n = Some('F')
               if (rightBlocked && upBlocked && leftFree && downFree) n = Some('7')
               if (leftBlocked && downBlocked && rightFree && upFree) n = Some('L')
@@ -212,6 +217,7 @@ class Day9 extends NewDay(2026, 9) {
               if (n.isDefined) {
                 madeChanges = true
                 grid(y)(x) = n.get
+                viz.grid(grid, s"placed ${n.get} at $x,$y", Seq((x, y)))
                 val ch = grid(y)(x)
                 if (leftConnectingTraces.contains(ch) && (x > 0)) {
                   ds.union(elems(y)(x), elems(y)(x - 1))
