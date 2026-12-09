@@ -28,6 +28,11 @@ import scala.jdk.CollectionConverters._
  *
  * Each frame stores just the cells that changed since the previous one, with a
  * full keyframe every [[Viz.KeyframeEvery]] frames so the viewer can seek.
+ *
+ * `viz.metric(name, value)` records numbers to chart beside the grid (or on
+ * their own). Those aren't sampled: every call is kept, merged into min/max
+ * buckets once a series is long. They're written after the frames, one
+ * `{"metrics": ...}` line per section.
  * Frames are served live at http://localhost:<port> and written to
  * `viz/<year>-day<day>.jsonl` in the workspace at the end of the run, which can
  * be replayed with `bazel run //src/main/scala/aoc:viz -- <file>`.
@@ -44,6 +49,60 @@ sealed trait Viz {
   def lines(rows: collection.Seq[String], label: String = "", highlight: Iterable[(Int, Int)] = Nil): Unit =
     grid(rows.map(_.toCharArray).toArray, label, highlight)
 
+  /**
+   * Offers the current state of some sparse points: a `Set[Point]` whose bounds
+   * grow, say. Each layer gets its own colour and a line in the legend; later
+   * layers are drawn over earlier ones. Within a part the view only grows, to
+   * cover everything it has seen, and very large spreads are binned so the
+   * picture stays under [[Viz.MaxCells]] cells. Sampled like [[grid]] frames,
+   * and the points are only read when a frame is kept.
+   *
+   * {{{
+   * viz.layers(Seq("rock" -> rocks, "sand" -> sand), highlight = Seq(falling))
+   * }}}
+   */
+  def layers[T](layers: Seq[(String, Iterable[T])], label: String = "", highlight: Iterable[T] = Nil)(implicit xy: Viz.XY[T]): Unit
+
+  /** Same as [[layers]], with a single layer. */
+  final def points[T](pts: Iterable[T], label: String = "", highlight: Iterable[T] = Nil)(implicit xy: Viz.XY[T]): Unit =
+    layers(Seq("points" -> pts), label, highlight)
+
+  /**
+   * Describes a graph to draw for this part: its nodes and edges, and optional
+   * labels shown beside node names (a flow rate, say). Call it once per part
+   * (again to replace the graph); then each [[nodes]] call is a frame. Nodes
+   * named only in `edges` are added. The viewer lays it out: in layers when
+   * `directed`, else with a force layout.
+   */
+  def graph(nodes: Iterable[String], edges: Iterable[(String, String)], directed: Boolean = false, labels: collection.Map[String, String] = Map.empty): Unit
+
+  /**
+   * Offers the state of the graph's nodes: each node's state ("visited",
+   * "open", "current"...), coloured per state with a legend, and a `path` drawn
+   * along the edges between its nodes in order. Nodes not mentioned have no
+   * state; names the graph doesn't have are ignored. Sampled like [[grid]]
+   * frames, and only read when a frame is kept. Does nothing before [[graph]].
+   */
+  def nodes(states: collection.Map[String, String], label: String = "", path: Seq[String] = Nil): Unit
+
+  /**
+   * Records a number to chart over time: queue size, best so far, cells left.
+   * Unlike frames, every call is kept; a long series is merged into buckets
+   * (keeping each bucket's min, max and last value) so it stays under
+   * [[Viz.MetricPoints]] points. The viewer draws one chart per name, with a
+   * cursor at the frame on screen.
+   */
+  final def metric(name: String, value: Double): Unit = recordMetric(name, value)
+
+  /** Same as [[metric]], for counts. */
+  final def metric(name: String, value: Long): Unit = recordMetric(name, value.toDouble)
+
+  /** Same as [[metric]], for counts (without this, an Int could be either of the above). */
+  final def metric(name: String, value: Int): Unit = recordMetric(name, value.toDouble)
+
+  // The one to implement: overriding `metric` itself would make Int calls ambiguous on the subclass.
+  protected def recordMetric(name: String, value: Double): Unit
+
   /** Starts a new section (each part is one): the next frame is a keyframe carrying this title. */
   def section(title: String): Unit
 
@@ -54,31 +113,141 @@ sealed trait Viz {
 object Viz {
   val KeyframeEvery = 50
 
+  /** The most points kept per metric series. */
+  val MetricPoints = 1024
+
+  /** The most cells a `points` picture is drawn with; bigger spreads are binned. */
+  val MaxCells: Int = 1 << 20
+
+  /** How to read coordinates from a point type, so `points` takes `Point`, `LongPoint` and tuples alike. */
+  trait XY[T] {
+    def x(t: T): Long
+    def y(t: T): Long
+  }
+
+  object XY {
+    implicit val point: XY[Point] = new XY[Point] { def x(p: Point): Long = p.x; def y(p: Point): Long = p.y }
+    implicit val longPoint: XY[LongPoint] = new XY[LongPoint] { def x(p: LongPoint): Long = p.x; def y(p: LongPoint): Long = p.y }
+    implicit val intPair: XY[(Int, Int)] = new XY[(Int, Int)] { def x(p: (Int, Int)): Long = p._1; def y(p: (Int, Int)): Long = p._2 }
+    implicit val longPair: XY[(Long, Long)] = new XY[(Long, Long)] { def x(p: (Long, Long)): Long = p._1; def y(p: (Long, Long)): Long = p._2 }
+  }
+
+  /** Layer i of a `points` picture is drawn as this character plus i, well away from anything a grid uses; ' ' is empty. */
+  private[aoc] val LayerBase = 0x100
+
+  /**
+   * What a section's `points` pictures have covered so far. The bounds and the
+   * scale only grow, so the picture doesn't jump about. When points land outside,
+   * the bounds grow by half their size again in that direction: a change of
+   * shape forces a keyframe, so growing a cell at a time (a rising tower) would
+   * make every frame a keyframe. Layers are numbered in the order their names
+   * first appear.
+   */
+  private[aoc] final class PointsView {
+    var minX: Long = Long.MaxValue
+    var minY: Long = Long.MaxValue
+    var maxX: Long = Long.MinValue
+    var maxY: Long = Long.MinValue
+    var scale = 1L
+    val layerNames: ArrayBuffer[String] = ArrayBuffer()
+
+    def isEmpty: Boolean = minX > maxX
+
+    /** Grows the bounds, with headroom, to include the box from (x0, y0) to (x1, y1). */
+    def cover(x0: Long, y0: Long, x1: Long, y1: Long): Unit =
+      if (isEmpty) { minX = x0; minY = y0; maxX = x1; maxY = y1 }
+      else {
+        val growX = math.max(4L, (maxX - minX + 1) / 2)
+        val growY = math.max(4L, (maxY - minY + 1) / 2)
+        if (x0 < minX) minX = x0 - growX
+        if (x1 > maxX) maxX = x1 + growX
+        if (y0 < minY) minY = y0 - growY
+        if (y1 > maxY) maxY = y1 + growY
+      }
+
+    /** The keyframe fields that say how to read the cells: layer names, origin and scale. */
+    def meta: String = {
+      val sb = new java.lang.StringBuilder("\"pts\":{\"layers\":[")
+      layerNames.zipWithIndex.foreach { case (n, i) => if (i > 0) sb.append(','); str(sb, n) }
+      sb.append("],\"o\":[").append(if (isEmpty) 0 else minX).append(',').append(if (isEmpty) 0 else minY)
+        .append("],\"s\":").append(scale).append('}').toString
+    }
+  }
+
+  /**
+   * Draws points into cells covering `view` (grown to include them first), one
+   * character per layer, plus the cells holding `highlight` as x, y pairs.
+   */
+  private[aoc] def rasterise[T](layers: Seq[(String, Iterable[T])], highlight: Iterable[T], view: PointsView)(implicit xy: XY[T]): (Array[Array[Char]], Array[Int]) = {
+    var x0, y0 = Long.MaxValue
+    var x1, y1 = Long.MinValue
+    def include(p: T): Unit = {
+      val x = xy.x(p)
+      val y = xy.y(p)
+      if (x < x0) x0 = x
+      if (x > x1) x1 = x
+      if (y < y0) y0 = y
+      if (y > y1) y1 = y
+    }
+    layers.foreach { case (name, pts) =>
+      if (!view.layerNames.contains(name)) view.layerNames += name
+      pts.foreach(include)
+    }
+    highlight.foreach(include)
+    if (x0 <= x1) view.cover(x0, y0, x1, y1)
+    if (view.isEmpty) (Array(Array(' ')), Array.empty[Int])
+    else {
+      val w = view.maxX - view.minX + 1
+      val h = view.maxY - view.minY + 1
+      def cols = (w + view.scale - 1) / view.scale
+      def rows = (h + view.scale - 1) / view.scale
+      while (cols * rows > MaxCells) view.scale *= 2
+      val cells = Array.fill(rows.toInt)(Array.fill(cols.toInt)(' '))
+      layers.foreach { case (name, pts) =>
+        val ch = (LayerBase + view.layerNames.indexOf(name)).toChar
+        pts.foreach { p =>
+          cells(((xy.y(p) - view.minY) / view.scale).toInt)(((xy.x(p) - view.minX) / view.scale).toInt) = ch
+        }
+      }
+      val hl = highlight.iterator.map(p => (((xy.x(p) - view.minX) / view.scale).toInt, ((xy.y(p) - view.minY) / view.scale).toInt))
+        .distinct.flatMap { case (x, y) => Iterator(x, y) }.toArray
+      (cells, hl)
+    }
+  }
+
   /** Recording off: every call is a no-op. */
   object Off extends Viz {
     override def grid(cells: Array[Array[Char]], label: String, highlight: Iterable[(Int, Int)]): Unit = ()
+    override def layers[T](layers: Seq[(String, Iterable[T])], label: String, highlight: Iterable[T])(implicit xy: XY[T]): Unit = ()
+    override def graph(nodes: Iterable[String], edges: Iterable[(String, String)], directed: Boolean, labels: collection.Map[String, String]): Unit = ()
+    override def nodes(states: collection.Map[String, String], label: String, path: Seq[String]): Unit = ()
+    override protected def recordMetric(name: String, value: Double): Unit = ()
     override def section(title: String): Unit = ()
     override def flush(): Unit = ()
   }
 
   /**
    * One recorded frame: a keyframe (`rows` set) or the cells that changed
-   * (`delta`, as x, y, char triples). `step` is the number of the call it came from.
+   * (`delta`, as x, y, char triples). `step` is the number of the grid call it
+   * came from; `clock` counts every call in the section (grid and metric), so
+   * frames line up with metric points.
    */
   private final class Frame(
     val step: Long,
+    val clock: Long,
     val millis: Long,
     val section: String,
     val rows: Array[Array[Char]],
     val delta: Array[Int],
     val label: String,
     val highlight: Array[Int],
+    val meta: String, // keyframes only: extra JSON fields saying how to read the cells ("" for a plain grid)
   ) {
     def isKey: Boolean = rows != null
 
     lazy val json: String = {
       val sb = new java.lang.StringBuilder(if (isKey) rows.length * (rows.headOption.map(_.length).getOrElse(0) + 3) + 64 else delta.length * 6 + 64)
-      sb.append("{\"n\":").append(step).append(",\"t\":").append(millis)
+      sb.append("{\"n\":").append(step).append(",\"c\":").append(clock).append(",\"t\":").append(millis)
       if (isKey) {
         sb.append(",\"k\":1,\"section\":")
         str(sb, section)
@@ -90,6 +259,7 @@ object Viz {
           y += 1
         }
         sb.append(']')
+        if (meta.nonEmpty) sb.append(',').append(meta)
       } else {
         sb.append(",\"d\":[")
         var i = 0
@@ -120,14 +290,101 @@ object Viz {
     }
   }
 
+  /**
+   * A metric's values against the clock, in at most `cap` points. Values are
+   * gathered into buckets of `stride` calls; each point is a bucket's last x,
+   * last value, min and max. When the points run out, neighbouring pairs are
+   * merged and the stride doubles, so a spike is never lost, only narrowed.
+   */
+  private[aoc] final class Series(cap: Int) {
+    require(cap >= 2 && cap % 2 == 0, "cap must be even")
+    private[this] val xs = new Array[Long](cap)
+    private[this] val last = new Array[Double](cap)
+    private[this] val lo = new Array[Double](cap)
+    private[this] val hi = new Array[Double](cap)
+    private[this] var n = 0
+    private[this] var stride = 1
+    // The bucket being filled.
+    private[this] var inBucket = 0
+    private[this] var bx = 0L
+    private[this] var blast, blo, bhi = 0.0
+
+    def add(x: Long, v: Double): Unit = {
+      if (inBucket == 0) { blo = v; bhi = v }
+      else { if (v < blo) blo = v; if (v > bhi) bhi = v }
+      blast = v
+      bx = x
+      inBucket += 1
+      if (inBucket == stride) {
+        xs(n) = bx; last(n) = blast; lo(n) = blo; hi(n) = bhi
+        n += 1
+        inBucket = 0
+        if (n == cap) halve() // leaves room for a part-filled bucket, so points never exceed cap
+      }
+    }
+
+    private[this] def halve(): Unit = {
+      var i = 0
+      while (2 * i + 1 < n) {
+        val a = 2 * i
+        val b = a + 1
+        xs(i) = xs(b); last(i) = last(b); lo(i) = math.min(lo(a), lo(b)); hi(i) = math.max(hi(a), hi(b))
+        i += 1
+      }
+      n = i
+      stride *= 2
+    }
+
+    /** (x, last, min, max) for every point, including a part-filled bucket. */
+    def points: IndexedSeq[(Long, Double, Double, Double)] =
+      (0 until n).map(i => (xs(i), last(i), lo(i), hi(i))) ++
+        (if (inBucket > 0) Some((bx, blast, blo, bhi)) else None)
+
+    /** As JSON: `[[x, last], ...]`, with `, min, max` added where they differ from last. */
+    def json(sb: java.lang.StringBuilder): Unit = {
+      sb.append('[')
+      var first = true
+      points.foreach { case (x, v, mn, mx) =>
+        if (!first) sb.append(',')
+        first = false
+        sb.append('[').append(x).append(',')
+        num(sb, v)
+        // Double.compare, not !=, so a NaN bucket counts as flat.
+        if (java.lang.Double.compare(mn, v) != 0 || java.lang.Double.compare(mx, v) != 0) {
+          sb.append(','); num(sb, mn); sb.append(','); num(sb, mx)
+        }
+        sb.append(']')
+      }
+      sb.append(']')
+    }
+  }
+
+  /** A number as JSON: whole numbers without ".0", and null for NaN and infinities (JSON has neither). */
+  private def num(sb: java.lang.StringBuilder, v: Double): Unit =
+    if (v.isNaN || v.isInfinite) sb.append("null")
+    else if (v == math.rint(v) && math.abs(v) < 1e15) sb.append(v.toLong)
+    else sb.append(v)
+
   /** What the server serves: frames by index, renumbered (a new `epoch`) when a recording is thinned out. */
   private[aoc] trait Source {
     /** (epoch, frames from `from` onwards as JSON, total frames, whether recording has finished) */
     def slice(from: Int, max: Int): (Int, Seq[String], Int, Boolean)
+
+    /**
+     * The metric series as a JSON array of `{"section", "series": {name: points}}`,
+     * with a version number, or None if the version is still `since`.
+     */
+    def metrics(since: Long): Option[(Long, String)] = None
+
+    /**
+     * The graph structures as a JSON array of `{"section", "nodes", "labels",
+     * "edges", "directed"}`, with a version number, or None if still `since`.
+     */
+    def graphs(since: Long): Option[(Long, String)] = None
   }
 
   /** Records frames, serves them on `port` and writes them to `file` when finished. */
-  final class Recorder private[Viz] (file: Path, every: Int, budget: Int, port: Int) extends Viz with Source {
+  final class Recorder private[aoc] (file: Path, every: Int, budget: Int, port: Int) extends Viz with Source {
     private[this] val frames = ArrayBuffer[Frame]()
     private[this] var epoch = 0
     private[this] var finished = false
@@ -138,29 +395,107 @@ object Viz {
     private[this] var sectionStart = 0
     private[this] var stride = math.max(1, every)
     private[this] var calls = 0L
+    private[this] var clock = 0L // every call in the section, grid or metric
     private[this] var sinceKey = 0
     private[this] var forceKey = true
     private[this] var prev: Array[Array[Char]] = Array.empty // the state the last frame left
     private[this] var prevLabel = ""
     private[this] var prevHighlight: Array[Int] = Array.empty
+    private[this] var prevMeta = ""
+    private[this] var pointsView = new PointsView
 
-    // The latest call, kept by reference so flush() can record it.
-    private[this] var pending: Array[Array[Char]] = _
+    // The latest call, kept so flush() can record it: a function giving the
+    // cells, highlight (x, y pairs) and keyframe meta, run only if a frame is kept.
+    private[this] var pending: () => (Array[Array[Char]], Array[Int], String) = _
     private[this] var pendingLabel = ""
-    private[this] var pendingHighlight: Iterable[(Int, Int)] = Nil
     private[this] var pendingStep = 0L
+    private[this] var pendingClock = 0L
     private[this] var pendingRecorded = true
+
+    // The graph of the current section: node numbers, and state names numbered as first seen.
+    private[this] var nodeIndex: Map[String, Int] = Map.empty
+    private[this] val nodeStates = ArrayBuffer[String]()
+    // Graph structures by section, as JSON.
+    private[this] val graphSections = mutable.LinkedHashMap[String, String]()
+    private[this] var graphsVersion = 0L
+
+    // Metric series by section, then by name, in the order first seen.
+    private[this] val metricSections = mutable.LinkedHashMap[String, mutable.LinkedHashMap[String, Series]]()
+    private[this] var metricsVersion = 0L
 
     private[this] val server = new Server(port, this)
 
-    override def grid(cells: Array[Array[Char]], label: String, highlight: Iterable[(Int, Int)]): Unit = {
+    override def grid(cells: Array[Array[Char]], label: String, highlight: Iterable[(Int, Int)]): Unit =
+      offer(label, () => (cells, highlight.iterator.flatMap { case (x, y) => Iterator(x, y) }.toArray, ""))
+
+    override def layers[T](layers: Seq[(String, Iterable[T])], label: String, highlight: Iterable[T])(implicit xy: XY[T]): Unit =
+      offer(label, () => {
+        val (cells, hl) = rasterise(layers, highlight, pointsView)
+        (cells, hl, pointsView.meta)
+      })
+
+    override def graph(nodes: Iterable[String], edges: Iterable[(String, String)], directed: Boolean, labels: collection.Map[String, String]): Unit = synchronized {
+      val names = mutable.LinkedHashSet[String]()
+      names ++= nodes
+      edges.foreach { case (a, b) => names += a; names += b }
+      val index = names.iterator.zipWithIndex.toMap
+      val sb = new java.lang.StringBuilder("{\"section\":")
+      str(sb, sectionTitle)
+      sb.append(",\"nodes\":[")
+      var first = true
+      names.foreach { n => if (!first) sb.append(','); first = false; str(sb, n) }
+      sb.append("],\"labels\":")
+      if (labels.isEmpty) sb.append("null")
+      else {
+        sb.append('[')
+        first = true
+        names.foreach { n => if (!first) sb.append(','); first = false; labels.get(n).fold(sb.append("null"))(l => { str(sb, l); sb }) }
+        sb.append(']')
+      }
+      sb.append(",\"edges\":[")
+      first = true
+      edges.foreach { case (a, b) => if (!first) sb.append(','); first = false; sb.append('[').append(index(a)).append(',').append(index(b)).append(']') }
+      sb.append("],\"directed\":").append(directed).append('}')
+      graphSections(sectionTitle) = sb.toString
+      graphsVersion += 1
+      nodeIndex = index
+      nodeStates.clear()
+      forceKey = true
+    }
+
+    override def nodes(states: collection.Map[String, String], label: String, path: Seq[String]): Unit =
+      if (nodeIndex.nonEmpty) offer(label, () => {
+        val row = Array.fill(nodeIndex.size)(' ')
+        states.foreach { case (name, state) =>
+          nodeIndex.get(name).foreach { i =>
+            var s = nodeStates.indexOf(state)
+            if (s < 0) { nodeStates += state; s = nodeStates.length - 1 }
+            row(i) = (LayerBase + s).toChar
+          }
+        }
+        val hl = path.iterator.flatMap(nodeIndex.get).flatMap(i => Iterator(i, 0)).toArray
+        val meta = new java.lang.StringBuilder("\"graph\":{\"states\":[")
+        nodeStates.zipWithIndex.foreach { case (n, i) => if (i > 0) meta.append(','); str(meta, n) }
+        (Array(row), hl, meta.append("]}").toString)
+      })
+
+    private[this] def offer(label: String, frame: () => (Array[Array[Char]], Array[Int], String)): Unit = {
       calls += 1
-      pending = cells
+      clock += 1
+      pending = frame
       pendingLabel = label
-      pendingHighlight = highlight
       pendingStep = calls
+      pendingClock = clock
       pendingRecorded = false
       if (calls % stride == 0) record()
+    }
+
+    override protected def recordMetric(name: String, value: Double): Unit = synchronized {
+      clock += 1
+      metricSections.getOrElseUpdate(sectionTitle, mutable.LinkedHashMap())
+        .getOrElseUpdate(name, new Series(MetricPoints))
+        .add(clock, value)
+      metricsVersion += 1
     }
 
     override def section(title: String): Unit = synchronized {
@@ -169,9 +504,13 @@ object Viz {
       sectionStart = frames.length
       stride = math.max(1, every)
       calls = 0
+      clock = 0
       forceKey = true
       pending = null
       pendingRecorded = true
+      pointsView = new PointsView
+      nodeIndex = Map.empty
+      nodeStates.clear()
     }
 
     override def flush(): Unit = if (pending != null && !pendingRecorded) record()
@@ -184,13 +523,12 @@ object Viz {
 
     // A plain method, so the early return below is a local one.
     private[this] def recordLocked(): Unit = {
-      val cells = pending
-      val highlight = pendingHighlight.iterator.flatMap { case (x, y) => Iterator(x, y) }.toArray
+      val (cells, highlight, meta) = pending()
       val millis = (System.nanoTime() - start) / 1000000
-      val sameShape = prev.length == cells.length && prev.indices.forall(y => prev(y).length == cells(y).length)
-      if (forceKey || !sameShape || sinceKey >= KeyframeEvery) {
+      if (forceKey || !sameShape(prev, cells) || meta != prevMeta || sinceKey >= KeyframeEvery) {
         prev = cells.map(_.clone())
-        frames += new Frame(pendingStep, millis, sectionTitle, prev.map(_.clone()), null, pendingLabel, highlight)
+        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, prev.map(_.clone()), null, pendingLabel, highlight, meta)
+        prevMeta = meta
         sinceKey = 0
         forceKey = false
       } else {
@@ -211,7 +549,7 @@ object Viz {
         }
         val d = delta.result()
         if (d.isEmpty && pendingLabel == prevLabel && java.util.Arrays.equals(highlight, prevHighlight)) return // nothing new
-        frames += new Frame(pendingStep, millis, sectionTitle, null, d, pendingLabel, highlight)
+        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, null, d, pendingLabel, highlight, "")
         sinceKey += 1
       }
       prevLabel = pendingLabel
@@ -226,13 +564,17 @@ object Viz {
     private[this] def thin(): Unit = {
       val section = frames.slice(sectionStart, frames.length)
       var state: Array[Array[Char]] = null
+      var meta = ""
+      var needKey = false // the shape or meta changed since the last kept frame, so a delta can't express it
       val changed = mutable.LinkedHashSet[(Int, Int)]() // cells touched since the last kept frame
       val out = ArrayBuffer[Frame]()
       var outSinceKey = 0
       section.zipWithIndex.foreach { case (f, i) =>
         if (f.isKey) {
-          if (state != null) for (y <- f.rows.indices; x <- f.rows(y).indices if f.rows(y)(x) != state(y)(x)) changed += ((x, y))
+          if (state == null || !sameShape(state, f.rows) || f.meta != meta) needKey = true
+          else for (y <- f.rows.indices; x <- f.rows(y).indices if f.rows(y)(x) != state(y)(x)) changed += ((x, y))
           state = f.rows.map(_.clone())
+          meta = f.meta
         } else {
           var j = 0
           while (j < f.delta.length) {
@@ -243,14 +585,15 @@ object Viz {
         }
         val keep = i == 0 || i % 2 == 0 || i == section.length - 1
         if (keep) {
-          if (out.isEmpty || outSinceKey >= KeyframeEvery) {
-            out += new Frame(f.step, f.millis, f.section, state.map(_.clone()), null, f.label, f.highlight)
+          if (out.isEmpty || needKey || outSinceKey >= KeyframeEvery) {
+            out += new Frame(f.step, f.clock, f.millis, f.section, state.map(_.clone()), null, f.label, f.highlight, meta)
             outSinceKey = 0
+            needKey = false
           } else {
             val d = new Array[Int](changed.size * 3)
             var j = 0
             changed.foreach { case (x, y) => d(j) = x; d(j + 1) = y; d(j + 2) = state(y)(x).toInt; j += 3 }
-            out += new Frame(f.step, f.millis, f.section, null, d, f.label, f.highlight)
+            out += new Frame(f.step, f.clock, f.millis, f.section, null, d, f.label, f.highlight, "")
             outSinceKey += 1
           }
           changed.clear()
@@ -259,13 +602,51 @@ object Viz {
       frames.remove(sectionStart, frames.length - sectionStart)
       frames ++= out
       sinceKey = outSinceKey
+      if (state != null) { prev = state.map(_.clone()); prevMeta = meta } // what the kept frames now leave
       stride *= 2
       epoch += 1
     }
 
+    private[this] def sameShape(a: Array[Array[Char]], b: Array[Array[Char]]): Boolean =
+      a.length == b.length && a.indices.forall(y => a(y).length == b(y).length)
+
     override def slice(from: Int, max: Int): (Int, Seq[String], Int, Boolean) = synchronized {
       val until = math.min(frames.length, from + max)
       (epoch, (from until until).map(frames(_).json), frames.length, finished)
+    }
+
+    override def metrics(since: Long): Option[(Long, String)] = synchronized {
+      if (since == metricsVersion) None
+      else {
+        val sb = new java.lang.StringBuilder("[")
+        var first = true
+        metricSections.foreach { case (title, series) =>
+          if (!first) sb.append(',')
+          first = false
+          metricSection(sb, title, series)
+        }
+        Some((metricsVersion, sb.append(']').toString))
+      }
+    }
+
+    override def graphs(since: Long): Option[(Long, String)] = synchronized {
+      if (since == graphsVersion) None
+      else Some((graphsVersion, graphSections.values.mkString("[", ",", "]")))
+    }
+
+    private[this] def metricSection(sb: java.lang.StringBuilder, title: String, series: mutable.LinkedHashMap[String, Series]): Unit = {
+      sb.append("{\"section\":")
+      str(sb, title)
+      sb.append(",\"series\":{")
+      var first = true
+      series.foreach { case (name, s) =>
+        if (!first) sb.append(',')
+        first = false
+        str(sb, name)
+        sb.append(':')
+        s.json(sb)
+      }
+      sb.append("}}")
     }
 
     /** Records the final state, writes the file and tells viewers no more frames are coming. */
@@ -273,7 +654,17 @@ object Viz {
       flush()
       Files.createDirectories(file.getParent)
       val out = new BufferedWriter(new FileWriter(file.toFile, StandardCharsets.UTF_8))
-      try frames.foreach { f => out.write(f.json); out.newLine() } finally out.close()
+      try {
+        frames.foreach { f => out.write(f.json); out.newLine() }
+        // Graphs and metrics go last, one line per section, marked so readers can tell them from frames.
+        graphSections.values.foreach { g => out.write(GraphPrefix + g + "}"); out.newLine() }
+        metricSections.foreach { case (title, series) =>
+          val sb = new java.lang.StringBuilder(MetricsPrefix)
+          metricSection(sb, title, series)
+          out.write(sb.append('}').toString)
+          out.newLine()
+        }
+      } finally out.close()
       finished = true
     }
 
@@ -294,10 +685,27 @@ object Viz {
     new Recorder(dir.resolve("viz").resolve(s"$year-day$day.jsonl"), every, math.max(2, budget), port)
   }
 
+  /** Starts a line of a recording that holds one section's metrics rather than a frame. */
+  private[aoc] val MetricsPrefix = "{\"metrics\":"
+
+  /** Starts a line of a recording that holds one section's graph structure rather than a frame. */
+  private[aoc] val GraphPrefix = "{\"graph\":"
+
   /** Serves the frames of a recorded run. */
   def replay(file: Path, port: Int): Server = {
-    val lines = Files.readAllLines(file, StandardCharsets.UTF_8).asScala.filter(_.nonEmpty).toVector
-    new Server(port, (from: Int, max: Int) => (0, lines.slice(from, from + max), lines.length, true))
+    val all = Files.readAllLines(file, StandardCharsets.UTF_8).asScala.filter(_.nonEmpty).toVector
+    def side(prefix: String) = {
+      val ls = all.filter(_.startsWith(prefix))
+      if (ls.isEmpty) None else Some((1L, ls.map(l => l.substring(prefix.length, l.length - 1)).mkString("[", ",", "]")))
+    }
+    val lines = all.filterNot(l => l.startsWith(MetricsPrefix) || l.startsWith(GraphPrefix))
+    val metricsJson = side(MetricsPrefix)
+    val graphsJson = side(GraphPrefix)
+    new Server(port, new Source {
+      override def slice(from: Int, max: Int) = (0, lines.slice(from, from + max), lines.length, true)
+      override def metrics(since: Long) = if (since == 1L) None else metricsJson
+      override def graphs(since: Long) = if (since == 1L) None else graphsJson
+    })
   }
 
   /** Opens the viewer in the default browser, if there is one. */
@@ -346,12 +754,19 @@ object Viz {
     private[this] def framesFrom(ex: HttpExchange): Unit = {
       val from = Option(ex.getRequestURI.getQuery).toSeq.flatMap(_.split('&'))
         .collectFirst { case s"from=$n" => n.toIntOption.getOrElse(0) }.getOrElse(0)
+      def param(name: String) = Option(ex.getRequestURI.getQuery).toSeq.flatMap(_.split('&'))
+        .collectFirst { case s"$k=$v" if k == name => v.toLongOption.getOrElse(-1L) }.getOrElse(-1L)
+      val since = param("m")
+      val graphsSince = param("g")
       val (epoch, batch, total, finished) = source.slice(math.max(0, from), 2000)
       val body = new java.lang.StringBuilder(batch.map(_.length + 1).sum + 96)
       body.append("{\"epoch\":").append(epoch).append(",\"total\":").append(total)
         .append(",\"done\":").append(finished && from + batch.length >= total).append(",\"frames\":[")
       batch.zipWithIndex.foreach { case (f, i) => if (i > 0) body.append(','); body.append(f) }
-      body.append("]}")
+      body.append(']')
+      source.metrics(since).foreach { case (version, json) => body.append(",\"mv\":").append(version).append(",\"metrics\":").append(json) }
+      source.graphs(graphsSince).foreach { case (version, json) => body.append(",\"gv\":").append(version).append(",\"graphs\":").append(json) }
+      body.append('}')
       respond(ex, 200, "application/json", body.toString.getBytes(StandardCharsets.UTF_8))
     }
 
@@ -392,7 +807,7 @@ object VizReplay {
     val port = args.lift(1).flatMap(_.toIntOption).getOrElse(8099)
     val server = Viz.replay(file, port)
     println(s"Replaying $file at ${server.url} (Ctrl-C to stop)")
-    Viz.open(server.url)
+    if (!sys.env.contains("VIZ_NO_OPEN")) Viz.open(server.url)
     server.hold()
   }
 }

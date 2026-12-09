@@ -109,6 +109,10 @@ class Day24 extends NewDay(2024, 24) {
         }
       }
       val faultyGates: mutable.ListBuffer[Thing] = mutable.ListBuffer[Thing]()
+      val gates = things.values.filterNot(_.isInstanceOf[Wire]).toSeq
+      viz.graph(things.keys, gates.flatMap(g => Seq(g.l -> g.name, g.r -> g.name)), directed = true,
+        labels = gates.map(g => g.name -> g.getClass.getSimpleName.toUpperCase).toMap)
+      val checked = mutable.LinkedHashSet[String]()
       /*
        * There are 4 cases in which is faulty:
        *
@@ -122,6 +126,7 @@ class Day24 extends NewDay(2024, 24) {
        * the output wire should be the input of an OR-gate. If not -> faulty.
        */
       for (c <- things.values) {
+        checked += c.name
         if (c.name.startsWith("z") && !(c.name.equals("z45"))) {
           if (!(c.isInstanceOf[Xor])) {
             faultyGates.addOne(c)
@@ -170,6 +175,7 @@ class Day24 extends NewDay(2024, 24) {
             }
           }
         }
+        viz.nodes(checked.map(_ -> "checked").toMap ++ faultyGates.map(_.name -> "faulty"), label = s"checked ${c.name}", path = Seq(c.name))
       }
       faultyGates.map(_.name).sorted.mkString(",")
     }

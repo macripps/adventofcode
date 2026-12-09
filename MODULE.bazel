@@ -69,6 +69,7 @@ maven.install(
         "io.opentelemetry:opentelemetry-sdk-trace:1.68.0",
         "io.opentelemetry.instrumentation:opentelemetry-logback-appender-1.0:2.34.0-alpha",
         "io.opentelemetry.instrumentation:opentelemetry-runtime-telemetry:2.34.0-alpha",
+        "io.spray:spray-json_2.13:1.3.6",
         "org.scala-lang.modules:scala-parallel-collections_2.13:1.3.0",
         "org.scalatest:scalatest_2.13:3.2.20",
         "org.slf4j:slf4j-api:2.0.20",

@@ -18,7 +18,7 @@ class Day22 extends NewDay(2015, 22) {
 
       while (searchSpace.nonEmpty) {
         val spellsToApply = searchSpace.head
-        if (debug) {
+        if (debug()) {
           println("Checking " + spellsToApply.length + " (" + spellsToApply.map(_.manaCost).sum + " mana)")
         }
         searchSpace.remove(0)
@@ -26,7 +26,7 @@ class Day22 extends NewDay(2015, 22) {
         var state = State(p = p1, b = boss, manaSpent = 0, effects = Seq(), spells = Seq())
 
         while (spellsToApply.nonEmpty && state.p.hitPoints > 0 && state.b.hitPoints > 0 && state.manaSpent < minCost) {
-          if (debug) {
+          if (debug()) {
             println("-- Player turn --")
             println("- Player has " + state.p.hitPoints + " hit points, " + state.p.armor + " armor, " + state.p.mana + " mana")
             println("- Boss has " + state.b.hitPoints + " hit points")
@@ -38,12 +38,12 @@ class Day22 extends NewDay(2015, 22) {
 
           val spell = spellsToApply.head
           spellsToApply.remove(0)
-          if (debug) {
+          if (debug()) {
             println("Player casts " + spell + ".")
           }
           state = spell.applyTo(state)
 
-          if (debug) {
+          if (debug()) {
             println()
             println("--Boss turn --")
             println("- Player has " + state.p.hitPoints + " hit points, " + state.p.armor + " armor, " + state.p.mana + " mana")
@@ -55,13 +55,13 @@ class Day22 extends NewDay(2015, 22) {
 
           if (state.b.hitPoints > 0) {
             val damage = math.max(1, state.b.damage - state.p.armor)
-            if (debug) {
+            if (debug()) {
               println("Boss attacks for " + damage + " damage.")
             }
             state = state.copy(p = state.p.copy(hitPoints = state.p.hitPoints - damage))
           }
 
-          if (debug) {
+          if (debug()) {
             println()
           }
         }
@@ -97,7 +97,7 @@ class Day22 extends NewDay(2015, 22) {
 
           if (options.nonEmpty) {
             val nextChoices = options.map { s => state.spells.toBuffer :+ s }
-            if (debug) {
+            if (debug()) {
               println("Adding: " + nextChoices)
             }
             searchSpace.prependAll(nextChoices)
@@ -121,7 +121,7 @@ class Day22 extends NewDay(2015, 22) {
 
       while (searchSpace.nonEmpty) {
         val spellsToApply = searchSpace.head
-        if (debug) {
+        if (debug()) {
           println("Checking " + spellsToApply.length + " (" + spellsToApply.map(_.manaCost).sum + " mana)")
         }
         searchSpace.remove(0)
@@ -129,7 +129,7 @@ class Day22 extends NewDay(2015, 22) {
         var state = State(p = p1, b = boss, manaSpent = 0, effects = Seq(), spells = Seq())
 
         while (spellsToApply.nonEmpty && state.p.hitPoints > 0 && state.b.hitPoints > 0 && state.manaSpent < minCost) {
-          if (debug) {
+          if (debug()) {
             println("-- Player turn --")
             println("- Player has " + state.p.hitPoints + " hit points, " + state.p.armor + " armor, " + state.p.mana + " mana")
             println("- Boss has " + state.b.hitPoints + " hit points")
@@ -143,12 +143,12 @@ class Day22 extends NewDay(2015, 22) {
 
           val spell = spellsToApply.head
           spellsToApply.remove(0)
-          if (debug) {
+          if (debug()) {
             println("Player casts " + spell + ".")
           }
           state = spell.applyTo(state)
 
-          if (debug) {
+          if (debug()) {
             println()
             println("--Boss turn --")
             println("- Player has " + state.p.hitPoints + " hit points, " + state.p.armor + " armor, " + state.p.mana + " mana")
@@ -160,13 +160,13 @@ class Day22 extends NewDay(2015, 22) {
 
           if (state.b.hitPoints > 0) {
             val damage = math.max(1, state.b.damage - state.p.armor)
-            if (debug) {
+            if (debug()) {
               println("Boss attacks for " + damage + " damage.")
             }
             state = state.copy(p = state.p.copy(hitPoints = state.p.hitPoints - damage))
           }
 
-          if (debug) {
+          if (debug()) {
             println()
           }
         }
@@ -202,7 +202,7 @@ class Day22 extends NewDay(2015, 22) {
 
           if (options.nonEmpty) {
             val nextChoices = options.map { s => state.spells.toBuffer :+ s }
-            if (debug) {
+            if (debug()) {
               println("Adding: " + nextChoices)
             }
             searchSpace.prependAll(nextChoices)

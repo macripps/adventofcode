@@ -28,6 +28,8 @@ class Day23 extends NewDay(2022, 23) {
         nextGrid = currentGrid
         currentGrid = iterate(currentGrid, round % moves.length)
         round = round + 1
+        viz.layers(Seq("stayed" -> (currentGrid intersect nextGrid), "moved" -> (currentGrid diff nextGrid)), label = s"round $round")
+        viz.metric("elves that moved", (currentGrid diff nextGrid).size)
       }
       round
     }

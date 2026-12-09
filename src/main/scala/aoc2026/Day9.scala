@@ -166,9 +166,12 @@ class Day9 extends NewDay(2026, 9) {
       }
 
       viz.grid(grid, "start")
+      var left = grid.map(_.count(_ == '.')).sum
+      var placedThisPass = 0
       var madeChanges = true
       while (madeChanges) {
         madeChanges = false
+        placedThisPass = 0
 
         grid.indices.foreach { y =>
           grid(y).indices.foreach { x =>
@@ -217,6 +220,9 @@ class Day9 extends NewDay(2026, 9) {
               if (n.isDefined) {
                 madeChanges = true
                 grid(y)(x) = n.get
+                left -= 1
+                placedThisPass += 1
+                viz.metric("damaged traces left", left)
                 viz.grid(grid, s"placed ${n.get} at $x,$y", Seq((x, y)))
                 val ch = grid(y)(x)
                 if (leftConnectingTraces.contains(ch) && (x > 0)) {
@@ -235,6 +241,7 @@ class Day9 extends NewDay(2026, 9) {
             }
           }
         }
+        viz.metric("placed per pass", placedThisPass)
       }
 
       println(grid.map(_.mkString).mkString("\n"))

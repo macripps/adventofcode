@@ -97,6 +97,66 @@ The **Colour** menu picks how cells are coloured:
   coloured differently from the cells it started with, and the latest changes
   stand out.
 
+### Sparse points
+
+For a board held as a set of points rather than an array, such as a
+`Set[Point]` whose bounds grow, use `viz.points`, or `viz.layers` for several
+kinds of point:
+
+```scala
+viz.points(elves)
+viz.layers(Seq("rock" -> rocks, "falling" -> block), label = s"rock $n")
+```
+
+They take `Point`, `LongPoint`, `(Int, Int)` or `(Long, Long)`. Each layer gets
+its own colour and a line in the legend, with later layers drawn on top, and
+hovering shows the real coordinates. Within a part the view only grows: when
+points land outside it, it grows by half again in that direction, so a rising
+tower or a spreading crowd zooms out smoothly instead of jumping. Spreads too
+big to draw cell by cell (coordinates in the millions) are binned so the
+picture stays under about a million cells; the tooltip then shows each cell's
+range. The screen's y-axis points down, so flip y for puzzles where up is
+positive (`pts.view.map(p => (p.x, -p.y))`). 2022 days 17 and 23 are wired up
+as examples.
+
+### Graphs
+
+For puzzles about named nodes (valves, caves, gates, computers), describe the
+graph once per part, then offer node states as the solution runs:
+
+```scala
+viz.graph(caves.keys, tunnels)                        // edges as (from, to) pairs
+viz.nodes(visited.map(_ -> "visited").toMap + (here -> "current"), path = route)
+```
+
+Each state name gets a colour and a legend entry, and `path` is drawn along
+the edges in order. `graph` also takes `directed = true` (laid out in layers,
+inputs first) and `labels` shown beside node names, such as each gate's
+operation. Undirected graphs get a force layout. Hover over a node for its
+name, label, state and degree. 2021 day 12 (cave paths), 2024 day 23 (the LAN
+clique search) and 2024 day 24 (checking the adder's gates) are wired up as
+examples.
+
+### Charts
+
+For anything that isn't a grid, or alongside one, `viz.metric` charts a number
+over time:
+
+```scala
+viz.metric("queue", queue.size)
+viz.metric("best so far", best)
+```
+
+Each name gets a sparkline in a panel beside the grid, with a cursor at the
+frame on screen and the value at that point. Click a chart to jump to the frame
+there. A run with charts but no grid shows them full-width, so searches and
+simulations with no picture still show something. 2026 day 6 charts its BFS
+queue this way.
+
+Unlike frames, every `metric` call is kept. A long series is merged into
+buckets that keep their min, max and last value, so each stays under 1,024
+points and a spike is never lost; the shaded band shows a bucket's range.
+
 `viz` does nothing without `-viz`, and it's always off during tests. Each part
 starts a new section. Frames are sampled by call count, not by time, so they
 are evenly spaced through the work however fast it runs. By default every call
@@ -110,7 +170,7 @@ stores only the cells that changed.
 | Flag | Default | |
 | --- | --- | --- |
 | `-viz` | off | Record and serve |
-| `-viz.every` | 0 | Keep every Nth `viz` call; `0` keeps them all, thinning evenly to stay within `-viz.frames` |
+| `-viz.every` | 0 | Keep every Nth `viz.grid` call; `0` keeps them all, thinning evenly to stay within `-viz.frames` |
 | `-viz.frames` | 10000 | Most frames kept per part when `-viz.every` is 0 |
 | `-viz.port` | 8099 | Viewer port; `0` picks a free one |
 | `-viz.hold` | true | Keep serving after the run until Ctrl-C |

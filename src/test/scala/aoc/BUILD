@@ -11,6 +11,14 @@ scala_library(
 )
 
 scala_test(
+    name = "VizTest",
+    srcs = ["VizTest.scala"],
+    deps = [
+        "//src/main/scala/aoc",
+    ],
+)
+
+scala_test(
     name = "AocTest",
     srcs = ["Day13Test.scala"],
     deps = [

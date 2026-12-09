@@ -46,6 +46,8 @@ class Day17 extends NewDay(2022, 17) {
               maybeDropped
             }
           }
+          // y counts up the tower; the screen counts down, so flip it.
+          viz.layers(Seq("rock" -> grid.view.map(p => (p.x, -p.y)), "falling" -> currentBlock.view.map(p => (p.x, -p.y))), label = s"rock ${block + 1}")
         }
 
         grid.addAll(currentBlock)

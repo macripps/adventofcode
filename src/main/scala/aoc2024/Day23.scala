@@ -105,12 +105,15 @@ class Day23 extends NewDay(2024, 23) {
         connections(c2) = connections(c2) + c1
       }
       cache = Caffeine.newBuilder().buildAsync[Set[String], Set[String]]()
+      viz.graph(connections.keys, ls.toSeq.map { l => val Array(a, b) = l.split('-'); a -> b })
       var biggestGroup = Set[String]()
       connections.keySet.foreach { c1 =>
         val biggest = search(connections, Set(c1))
         if (biggest.size > biggestGroup.size) {
           biggestGroup = biggest
         }
+        viz.nodes(biggest.map(_ -> "clique from here").toMap ++ biggestGroup.map(_ -> "biggest so far"), label = s"from $c1: ${biggest.size}", path = Seq(c1))
+        viz.metric("biggest clique", biggestGroup.size)
       }
       biggestGroup.toArray.sorted.mkString(",")
     }

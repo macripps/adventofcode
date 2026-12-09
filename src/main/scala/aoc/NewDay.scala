@@ -54,6 +54,9 @@ abstract class NewDay(year: Int, day: Int) extends App with AdventDSL {
   protected[this] def viz: Viz = currentViz
   private[this] var currentViz: Viz = Viz.Off
 
+  /** The input split into groups at blank lines. */
+  protected[this] def inputGroups(input: Array[String]): Iterable[Iterable[String]] = asGroupsSeparatedByBlankLines(input)
+
   override def run(): Unit = {
     val recorder = if (vizOn()) Some(Viz.record(year, day, vizPort(), vizEvery(), vizFrames())) else None
     recorder.foreach { r =>

@@ -16,6 +16,10 @@ class Day12 extends NewDay(2021, 12) {
         grid.addEdge(lr(0), lr(1))
         grid.addEdge(lr(1), lr(0))
       }
+      val edges = in.map(_.split('-')).map(lr => (lr(0), lr(1))).toSeq
+      viz.graph(grid.adj.keys, edges, labels = grid.adj.keys.filter(n => n.toUpperCase == n).map(_ -> "big").toMap)
+      grid.onStep = (current, visited, path) =>
+        viz.nodes(visited.map(_ -> "visited").toMap + (current -> (if (current == "end") "end" else "current")), label = path.mkString(","), path = path)
       val paths = grid.allPaths("start", "end")
       paths.length.toString
     }
@@ -37,6 +41,9 @@ class Day12 extends NewDay(2021, 12) {
 
 object Day12 {
   case class Graph(adj: mutable.Map[String, List[String]]) {
+    /** Called at each step of the part 1 search, with where it is, the small caves used, and the path so far. */
+    var onStep: (String, Set[String], Seq[String]) => Unit = (_, _, _) => ()
+
     def addEdge(s: String, e: String): Unit = {
       if (!adj.contains(s)) {
         adj += (s -> List(e))
@@ -53,6 +60,7 @@ object Day12 {
 
     def innerAllPaths(start: String, end: String, visited: Set[String], path: Array[String], pathIndex: Int): List[String] = {
       path(pathIndex) = start
+      onStep(start, visited, path.take(pathIndex + 1).toSeq)
       if (start == end) {
         List(path.take(pathIndex + 1).mkString(","))
       } else {

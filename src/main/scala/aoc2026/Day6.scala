@@ -77,6 +77,8 @@ class Day6 extends NewDay(2026, 6) {
           var dist = Int.MaxValue
           while (toVisit.nonEmpty) {
             val nextPair = toVisit.dequeue()
+            viz.metric("BFS queue", toVisit.size)
+            viz.metric("visited", visited.size)
             val next = nextPair._1
             val gone = nextPair._2
             if (next == to) {
