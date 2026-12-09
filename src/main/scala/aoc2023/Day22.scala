@@ -157,7 +157,7 @@ class Day22 extends NewDay(2023, 22) {
     falling.size - 1
   }
 
-  // ---- viz: front (x, z) and side (y, z) views, z up, nearest brick in front ----
+  // ---- viz: front (x, z) view, with the side (y, z) view in a panel; z up, nearest brick in front ----
   private[this] var showSettling = false
   private[this] var maxZ = 0
   private[this] var lastFalling = Set.empty[Int]
@@ -168,23 +168,26 @@ class Day22 extends NewDay(2023, 22) {
    * colour and the rest of the tower is drawn as grey blocks.
    */
   private[this] def showSide(blocks: Array[IndexedSeq[Point3]], label: String, highlight: Set[Int] = Set.empty, coloured: Option[Set[Int]] = None): Unit = {
-    val maxX = blocks.flatMap(_.map(_.x)).max
-    val maxY = blocks.flatMap(_.map(_.y)).max
-    val sideX = maxX + 2
-    val cells = Array.fill(maxZ, sideX + maxY + 1)(' ')
-    val owner = Array.fill(maxZ, sideX + maxY + 1)(-1)
-    val depth = Array.fill(maxZ, sideX + maxY + 1)(Int.MaxValue)
-    def put(col: Int, z: Int, d: Int, i: Int): Unit = {
-      val row = maxZ - z
-      if (row >= 0 && row < maxZ && d < depth(row)(col)) {
-        depth(row)(col) = d
-        owner(row)(col) = i
-        cells(row)(col) = if (coloured.forall(_(i))) glyphs(i % glyphs.length) else '#'
-      }
+    /** One view: `across` picks the horizontal coordinate, `toward` the depth (smaller is nearer). */
+    def view(across: Point3 => Int, toward: Point3 => Int): (Array[Array[Char]], Seq[(Int, Int)]) = {
+      val width = blocks.flatMap(_.map(across)).max + 1
+      val cells = Array.fill(maxZ, width)(' ')
+      val owner = Array.fill(maxZ, width)(-1)
+      val depth = Array.fill(maxZ, width)(Int.MaxValue)
+      blocks.zipWithIndex.foreach { case (b, i) => b.foreach { p =>
+        val (row, col, d) = (maxZ - p.z, across(p), toward(p))
+        if (row >= 0 && row < maxZ && d < depth(row)(col)) {
+          depth(row)(col) = d
+          owner(row)(col) = i
+          cells(row)(col) = if (coloured.forall(_(i))) glyphs(i % glyphs.length) else '#'
+        }
+      } }
+      (cells, for (r <- cells.indices; c <- cells(r).indices if owner(r)(c) >= 0 && highlight(owner(r)(c))) yield (c, r))
     }
-    blocks.zipWithIndex.foreach { case (b, i) => b.foreach { p => put(p.x, p.z, p.y, i); put(sideX + p.y, p.z, p.x, i) } }
-    val hl = for (r <- cells.indices; c <- cells(r).indices if owner(r)(c) >= 0 && highlight(owner(r)(c))) yield (c, r)
-    viz.grid(cells, label, hl)
+    val (side, sideHl) = view(_.y, _.x)
+    viz.panel("side (y, z)").grid(side, highlight = sideHl) // before the main grid, whose frame carries it
+    val (front, frontHl) = view(_.x, _.y)
+    viz.grid(front, s"front (x, z) · $label", frontHl)
   }
 
 

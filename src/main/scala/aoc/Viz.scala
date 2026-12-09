@@ -134,6 +134,19 @@ sealed trait Viz {
   def shapes(shapes: => Seq[Viz.Shape], label: String = "", highlight: Iterable[String] = Nil): Unit
 
   /**
+   * A named side panel, drawn beside the main picture: `viz.panel("registers").table(...)`.
+   * Calls on a panel replace what it shows but don't make frames; the next frame
+   * kept on the main picture (or by [[tick]]) carries every panel's latest state,
+   * read only then. Panels take bars, rings, tables, ranges, shapes (with their
+   * own backdrop) and small grids, sent whole; points, layers and graphs only go
+   * on the main picture. Panels are cleared at each [[section]].
+   */
+  def panel(name: String): Viz
+
+  /** Offers a frame with no main picture, for runs that only draw [[panel]]s. */
+  def tick(label: String = ""): Unit
+
+  /**
    * Records a number to chart over time: queue size, best so far, cells left.
    * Unlike frames, every call is kept; a long series is merged into buckets
    * (keeping each bucket's min, max and last value) so it stays under
@@ -308,6 +321,123 @@ object Viz {
     }
   }
 
+  // ---- payloads for pictures that aren't cells, as JSON objects keyed by kind ----
+
+  private def marks[A](names: Iterator[A], marked: A => Boolean, sb: java.lang.StringBuilder): Unit = {
+    var first = true
+    names.zipWithIndex.foreach { case (n, i) => if (marked(n)) { if (!first) sb.append(','); first = false; sb.append(i) } }
+  }
+
+  private def barsJson(values: Seq[(String, Double)], highlight: Iterable[String]): String = {
+    val marked = highlight.toSet
+    val shown = values.take(BarsShown)
+    val sb = new java.lang.StringBuilder(shown.length * 16 + 64).append("{\"bars\":{\"names\":[")
+    shown.iterator.zipWithIndex.foreach { case ((n, _), i) => if (i > 0) sb.append(','); str(sb, n) }
+    sb.append("],\"values\":[")
+    shown.iterator.zipWithIndex.foreach { case ((_, v), i) => if (i > 0) sb.append(','); num(sb, v) }
+    sb.append("],\"hl\":[")
+    marks(shown.iterator.map(_._1), marked, sb)
+    sb.append("],\"total\":").append(values.size).append("}}").toString
+  }
+
+  private def ringJson[T](items: Iterable[T], highlight: Iterable[Int], total: Int): String = {
+    // A view that loops round the circle would repeat itself past `total`.
+    val shown = items.iterator.take(if (total >= 0) math.min(RingShown, total) else RingShown).map(_.toString).toVector
+    val sb = new java.lang.StringBuilder(shown.length * 8 + 64).append("{\"ring\":{\"items\":[")
+    shown.iterator.zipWithIndex.foreach { case (n, i) => if (i > 0) sb.append(','); str(sb, n) }
+    sb.append("],\"hl\":[")
+    var first = true
+    highlight.iterator.filter(i => i >= 0 && i < shown.length).foreach { i => if (!first) sb.append(','); first = false; sb.append(i) }
+    sb.append("],\"total\":").append(if (total >= 0) total else shown.length).append("}}").toString
+  }
+
+  private def tableJson(rows: Seq[(String, Any)], highlight: Iterable[String], listing: collection.Seq[String], at: Int): String = {
+    val marked = highlight.toSet
+    val sb = new java.lang.StringBuilder(rows.length * 16 + listing.length * 16 + 64).append("{\"table\":{\"keys\":[")
+    rows.iterator.zipWithIndex.foreach { case ((k, _), i) => if (i > 0) sb.append(','); str(sb, k) }
+    sb.append("],\"values\":[")
+    rows.iterator.zipWithIndex.foreach { case ((_, v), i) => if (i > 0) sb.append(','); str(sb, String.valueOf(v)) }
+    sb.append("],\"hl\":[")
+    marks(rows.iterator.map(_._1), marked, sb)
+    sb.append(']')
+    if (listing.nonEmpty) {
+      sb.append(",\"listing\":[")
+      listing.iterator.zipWithIndex.foreach { case (l, i) => if (i > 0) sb.append(','); str(sb, l) }
+      sb.append("],\"at\":").append(at)
+    }
+    sb.append("}}").toString
+  }
+
+  private def rangesJson(rows: Seq[(String, Iterable[(Long, Long)])], highlight: Iterable[String], domain: Option[(Long, Long)]): String = {
+    val marked = highlight.toSet
+    val sb = new java.lang.StringBuilder(256).append("{\"ranges\":{\"names\":[")
+    rows.iterator.zipWithIndex.foreach { case ((n, _), i) => if (i > 0) sb.append(','); str(sb, n) }
+    sb.append("],\"rows\":[")
+    val totals = rows.iterator.zipWithIndex.map { case ((_, rs), i) =>
+      if (i > 0) sb.append(',')
+      sb.append('[')
+      var n = 0
+      rs.foreach { case (a, b) =>
+        if (n < RangesShown) { if (n > 0) sb.append(','); sb.append(a).append(',').append(b) }
+        n += 1
+      }
+      sb.append(']')
+      n
+    }.toVector
+    sb.append("],\"totals\":[").append(totals.mkString(",")).append("],\"hl\":[")
+    marks(rows.iterator.map(_._1), marked, sb)
+    sb.append(']')
+    domain.foreach { case (lo, hi) => sb.append(",\"domain\":[").append(lo).append(',').append(hi).append(']') }
+    sb.append("}}").toString
+  }
+
+  private def shapeFrameJson(shapes: Seq[Shape], highlight: Iterable[String]): String = {
+    val sb = new java.lang.StringBuilder(256).append("{\"shapes\":")
+    shapesJson(sb, shapes)
+    sb.setLength(sb.length - 1) // reopen the shapes object to add the highlight
+    sb.append(",\"hl\":[")
+    highlight.iterator.zipWithIndex.foreach { case (n, i) => if (i > 0) sb.append(','); str(sb, n) }
+    sb.append("]}}").toString
+  }
+
+  /** A small grid for a side panel, sent whole: rows as strings, highlight as (x, y) pairs. */
+  private def gridJson(cells: Array[Array[Char]], highlight: Iterable[(Int, Int)]): String = {
+    val sb = new java.lang.StringBuilder(cells.length * (cells.headOption.fold(0)(_.length) + 3) + 64).append("{\"grid\":{\"rows\":[")
+    cells.iterator.zipWithIndex.foreach { case (r, i) => if (i > 0) sb.append(','); str(sb, new String(r)) }
+    sb.append("],\"hl\":[")
+    highlight.iterator.zipWithIndex.foreach { case ((x, y), i) => if (i > 0) sb.append(','); sb.append('[').append(x).append(',').append(y).append(']') }
+    sb.append("]}}").toString
+  }
+
+  /**
+   * A named side panel of a [[Recorder]]: its calls replace what the panel
+   * shows, and the next frame kept on the main picture carries it. Points,
+   * layers and graphs only go on the main picture.
+   */
+  private final class PanelView(r: Recorder, name: String) extends Viz {
+    private[this] def set(x: => String): Unit = r.setPanel(name, () => x)
+    override def grid(cells: Array[Array[Char]], label: String, highlight: Iterable[(Int, Int)]): Unit = set(gridJson(cells, highlight))
+    override def layers[T](layers: Seq[(String, Iterable[T])], label: String, highlight: Iterable[T])(implicit xy: XY[T]): Unit =
+      throw new UnsupportedOperationException(s"panel $name: points and layers only go on the main picture")
+    override def graph(nodes: Iterable[String], edges: Iterable[(String, String)], directed: Boolean, labels: collection.Map[String, String]): Unit =
+      throw new UnsupportedOperationException(s"panel $name: graphs only go on the main picture")
+    override def nodes(states: collection.Map[String, String], label: String, path: Seq[String]): Unit =
+      throw new UnsupportedOperationException(s"panel $name: graphs only go on the main picture")
+    override def bars(values: Seq[(String, Double)], label: String, highlight: Iterable[String]): Unit = set(barsJson(values, highlight))
+    override def ring[T](items: Iterable[T], label: String, highlight: Iterable[Int], total: Int): Unit = set(ringJson(items, highlight, total))
+    override def table(rows: => Seq[(String, Any)], label: String, highlight: Iterable[String], listing: collection.Seq[String], at: Int): Unit =
+      set(tableJson(rows, highlight, listing, at))
+    override def ranges(rows: => Seq[(String, Iterable[(Long, Long)])], label: String, highlight: Iterable[String], domain: Option[(Long, Long)]): Unit =
+      set(rangesJson(rows, highlight, domain))
+    override def backdrop(shapes: Seq[Shape]): Unit = r.setBackdrop(Some(name), shapes)
+    override def shapes(shapes: => Seq[Shape], label: String, highlight: Iterable[String]): Unit = set(shapeFrameJson(shapes, highlight))
+    override def panel(name: String): Viz = r.panel(name)
+    override def tick(label: String): Unit = r.tick(label)
+    override protected def recordMetric(name: String, value: Double): Unit = r.metric(name, value)
+    override def section(title: String): Unit = r.section(title)
+    override def flush(): Unit = r.flush()
+  }
+
   /** Recording off: every call is a no-op. */
   object Off extends Viz {
     override def grid(cells: Array[Array[Char]], label: String, highlight: Iterable[(Int, Int)]): Unit = ()
@@ -320,6 +450,8 @@ object Viz {
     override def ranges(rows: => Seq[(String, Iterable[(Long, Long)])], label: String, highlight: Iterable[String], domain: Option[(Long, Long)]): Unit = ()
     override def backdrop(shapes: Seq[Viz.Shape]): Unit = ()
     override def shapes(shapes: => Seq[Viz.Shape], label: String, highlight: Iterable[String]): Unit = ()
+    override def panel(name: String): Viz = this
+    override def tick(label: String): Unit = ()
     override protected def recordMetric(name: String, value: Double): Unit = ()
     override def section(title: String): Unit = ()
     override def flush(): Unit = ()
@@ -342,6 +474,7 @@ object Viz {
     val highlight: Array[Int],
     val meta: String, // keyframes only: extra JSON fields saying how to read the cells ("" for a plain grid)
     val extra: String, // every frame: full state that isn't cells, such as bars or a ring, as a JSON object ("" for none)
+    val panels: String, // every frame: side panels' states, as a JSON object keyed by panel name ("" for none)
   ) {
     def isKey: Boolean = rows != null
 
@@ -373,6 +506,7 @@ object Viz {
         sb.append(']')
       }
       if (extra.nonEmpty) sb.append(",\"x\":").append(extra)
+      if (panels.nonEmpty) sb.append(",\"p\":").append(panels)
       if (label.nonEmpty) {
         sb.append(",\"label\":")
         str(sb, label)
@@ -502,6 +636,7 @@ object Viz {
     private[this] var prev: Array[Array[Char]] = Array.empty // the state the last frame left
     private[this] var prevLabel = ""
     private[this] var prevExtra = ""
+    private[this] var prevPanels = ""
     private[this] var prevHighlight: Array[Int] = Array.empty
     private[this] var prevMeta = ""
     private[this] var pointsView = new PointsView
@@ -583,101 +718,38 @@ object Viz {
         (Array(row), hl, meta.append("]}").toString, "")
       })
 
-    // Bars and rings have no cells; their frames hold one blank one.
+    // Frames whose picture isn't cells hold one blank cell.
     private[this] def blank = Array(Array(' '))
+    private[this] def offerX(label: String, x: () => String): Unit = offer(label, () => (blank, Array.emptyIntArray, "", x()))
 
     override def bars(values: Seq[(String, Double)], label: String, highlight: Iterable[String]): Unit =
-      offer(label, () => {
-        val marked = highlight.toSet
-        val shown = values.take(BarsShown)
-        val sb = new java.lang.StringBuilder(shown.length * 16 + 64).append("{\"bars\":{\"names\":[")
-        shown.iterator.zipWithIndex.foreach { case ((n, _), i) => if (i > 0) sb.append(','); str(sb, n) }
-        sb.append("],\"values\":[")
-        shown.iterator.zipWithIndex.foreach { case ((_, v), i) => if (i > 0) sb.append(','); num(sb, v) }
-        sb.append("],\"hl\":[")
-        var first = true
-        shown.iterator.zipWithIndex.foreach { case ((n, _), i) => if (marked(n)) { if (!first) sb.append(','); first = false; sb.append(i) } }
-        sb.append("],\"total\":").append(values.size).append("}}")
-        (blank, Array.emptyIntArray, "", sb.toString)
-      })
-
+      offerX(label, () => barsJson(values, highlight))
     override def ring[T](items: Iterable[T], label: String, highlight: Iterable[Int], total: Int): Unit =
-      offer(label, () => {
-        // A view that loops round the circle would repeat itself past `total`.
-        val shown = items.iterator.take(if (total >= 0) math.min(RingShown, total) else RingShown).map(_.toString).toVector
-        val sb = new java.lang.StringBuilder(shown.length * 8 + 64).append("{\"ring\":{\"items\":[")
-        shown.iterator.zipWithIndex.foreach { case (n, i) => if (i > 0) sb.append(','); str(sb, n) }
-        sb.append("],\"hl\":[")
-        var first = true
-        highlight.iterator.filter(i => i >= 0 && i < shown.length).foreach { i => if (!first) sb.append(','); first = false; sb.append(i) }
-        sb.append("],\"total\":").append(if (total >= 0) total else shown.length).append("}}")
-        (blank, Array.emptyIntArray, "", sb.toString)
-      })
+      offerX(label, () => ringJson(items, highlight, total))
+    override def table(rows: => Seq[(String, Any)], label: String, highlight: Iterable[String], listing: collection.Seq[String], at: Int): Unit =
+      offerX(label, () => tableJson(rows, highlight, listing, at))
+    override def ranges(rows: => Seq[(String, Iterable[(Long, Long)])], label: String, highlight: Iterable[String], domain: Option[(Long, Long)]): Unit =
+      offerX(label, () => rangesJson(rows, highlight, domain))
+    override def backdrop(shapes: Seq[Viz.Shape]): Unit = setBackdrop(None, shapes)
+    override def shapes(shapes: => Seq[Viz.Shape], label: String, highlight: Iterable[String]): Unit =
+      offerX(label, () => shapeFrameJson(shapes, highlight))
+    override def tick(label: String): Unit = offerX(label, () => "{}")
 
-    override def table(rowsNow: => Seq[(String, Any)], label: String, highlight: Iterable[String], listing: collection.Seq[String], at: Int): Unit =
-      offer(label, () => {
-        val rows = rowsNow
-        val marked = highlight.toSet
-        val sb = new java.lang.StringBuilder(rows.length * 16 + listing.length * 16 + 64).append("{\"table\":{\"keys\":[")
-        rows.iterator.zipWithIndex.foreach { case ((k, _), i) => if (i > 0) sb.append(','); str(sb, k) }
-        sb.append("],\"values\":[")
-        rows.iterator.zipWithIndex.foreach { case ((_, v), i) => if (i > 0) sb.append(','); str(sb, String.valueOf(v)) }
-        sb.append("],\"hl\":[")
-        var first = true
-        rows.iterator.zipWithIndex.foreach { case ((k, _), i) => if (marked(k)) { if (!first) sb.append(','); first = false; sb.append(i) } }
-        sb.append(']')
-        if (listing.nonEmpty) {
-          sb.append(",\"listing\":[")
-          listing.iterator.zipWithIndex.foreach { case (l, i) => if (i > 0) sb.append(','); str(sb, l) }
-          sb.append("],\"at\":").append(at)
-        }
-        (blank, Array.emptyIntArray, "", sb.append("}}").toString)
-      })
+    // Side panels: each one's latest state, as a function giving its JSON, read
+    // when a frame is kept. Calls on panels don't make frames of their own.
+    private[this] val panels = mutable.LinkedHashMap[String, () => String]()
+    override def panel(name: String): Viz = new PanelView(this, name)
+    private[aoc] def setPanel(name: String, x: () => String): Unit = synchronized { panels(name) = x }
 
-    override def ranges(rowsNow: => Seq[(String, Iterable[(Long, Long)])], label: String, highlight: Iterable[String], domain: Option[(Long, Long)]): Unit =
-      offer(label, () => {
-        val rows = rowsNow
-        val marked = highlight.toSet
-        val sb = new java.lang.StringBuilder(256).append("{\"ranges\":{\"names\":[")
-        rows.iterator.zipWithIndex.foreach { case ((n, _), i) => if (i > 0) sb.append(','); str(sb, n) }
-        sb.append("],\"rows\":[")
-        val totals = rows.iterator.zipWithIndex.map { case ((_, rs), i) =>
-          if (i > 0) sb.append(',')
-          sb.append('[')
-          var n = 0
-          rs.foreach { case (a, b) =>
-            if (n < RangesShown) { if (n > 0) sb.append(','); sb.append(a).append(',').append(b) }
-            n += 1
-          }
-          sb.append(']')
-          n
-        }.toVector
-        sb.append("],\"totals\":[").append(totals.mkString(",")).append("],\"hl\":[")
-        var first = true
-        rows.iterator.zipWithIndex.foreach { case ((n, _), i) => if (marked(n)) { if (!first) sb.append(','); first = false; sb.append(i) } }
-        sb.append(']')
-        domain.foreach { case (lo, hi) => sb.append(",\"domain\":[").append(lo).append(',').append(hi).append(']') }
-        (blank, Array.emptyIntArray, "", sb.append("}}").toString)
-      })
-
-    override def backdrop(shapes: Seq[Viz.Shape]): Unit = synchronized {
+    private[aoc] def setBackdrop(panel: Option[String], shapes: Seq[Viz.Shape]): Unit = synchronized {
       val sb = new java.lang.StringBuilder("{\"section\":")
       str(sb, sectionTitle)
+      panel.foreach { p => sb.append(",\"panel\":"); str(sb, p) }
       sb.append(",\"backdrop\":")
       shapesJson(sb, shapes)
-      backdropSections(sectionTitle) = sb.append('}').toString
+      backdropSections(sectionTitle + panel.fold("")("\u0000" + _)) = sb.append('}').toString
       graphsVersion += 1
     }
-
-    override def shapes(shapesNow: => Seq[Viz.Shape], label: String, highlight: Iterable[String]): Unit =
-      offer(label, () => {
-        val sb = new java.lang.StringBuilder(256).append("{\"shapes\":")
-        shapesJson(sb, shapesNow)
-        sb.setLength(sb.length - 1) // reopen the shapes object to add the highlight
-        sb.append(",\"hl\":[")
-        highlight.iterator.zipWithIndex.foreach { case (n, i) => if (i > 0) sb.append(','); str(sb, n) }
-        (blank, Array.emptyIntArray, "", sb.append("]}}").toString)
-      })
 
     private[this] def offer(label: String, frame: () => (Array[Array[Char]], Array[Int], String, String)): Unit = {
       calls += 1
@@ -711,6 +783,7 @@ object Viz {
       pointsView = new PointsView
       nodeIndex = Map.empty
       nodeStates.clear()
+      panels.clear()
     }
 
     override def flush(): Unit = if (pending != null && !pendingRecorded) record()
@@ -724,10 +797,15 @@ object Viz {
     // A plain method, so the early return below is a local one.
     private[this] def recordLocked(): Unit = {
       val (cells, highlight, meta, extra) = pending()
+      val panelsNow = if (panels.isEmpty) "" else {
+        val sb = new java.lang.StringBuilder("{")
+        panels.zipWithIndex.foreach { case ((n, x), i) => if (i > 0) sb.append(','); str(sb, n); sb.append(':').append(x()) }
+        sb.append('}').toString
+      }
       val millis = (System.nanoTime() - start) / 1000000
       if (forceKey || !sameShape(prev, cells) || meta != prevMeta || sinceKey >= KeyframeEvery) {
         prev = cells.map(_.clone())
-        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, prev.map(_.clone()), null, pendingLabel, highlight, meta, extra)
+        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, prev.map(_.clone()), null, pendingLabel, highlight, meta, extra, panelsNow)
         prevMeta = meta
         sinceKey = 0
         forceKey = false
@@ -748,12 +826,13 @@ object Viz {
           y += 1
         }
         val d = delta.result()
-        if (d.isEmpty && pendingLabel == prevLabel && extra == prevExtra && java.util.Arrays.equals(highlight, prevHighlight)) return // nothing new
-        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, null, d, pendingLabel, highlight, "", extra)
+        if (d.isEmpty && pendingLabel == prevLabel && extra == prevExtra && panelsNow == prevPanels && java.util.Arrays.equals(highlight, prevHighlight)) return // nothing new
+        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, null, d, pendingLabel, highlight, "", extra, panelsNow)
         sinceKey += 1
       }
       prevLabel = pendingLabel
       prevExtra = extra
+      prevPanels = panelsNow
       prevHighlight = highlight
     }
 
@@ -787,14 +866,14 @@ object Viz {
         val keep = i == 0 || i % 2 == 0 || i == section.length - 1
         if (keep) {
           if (out.isEmpty || needKey || outSinceKey >= KeyframeEvery) {
-            out += new Frame(f.step, f.clock, f.millis, f.section, state.map(_.clone()), null, f.label, f.highlight, meta, f.extra)
+            out += new Frame(f.step, f.clock, f.millis, f.section, state.map(_.clone()), null, f.label, f.highlight, meta, f.extra, f.panels)
             outSinceKey = 0
             needKey = false
           } else {
             val d = new Array[Int](changed.size * 3)
             var j = 0
             changed.foreach { case (x, y) => d(j) = x; d(j + 1) = y; d(j + 2) = state(y)(x).toInt; j += 3 }
-            out += new Frame(f.step, f.clock, f.millis, f.section, null, d, f.label, f.highlight, "", f.extra)
+            out += new Frame(f.step, f.clock, f.millis, f.section, null, d, f.label, f.highlight, "", f.extra, f.panels)
             outSinceKey += 1
           }
           changed.clear()

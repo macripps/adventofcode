@@ -324,6 +324,69 @@ class VizBarsRingTest extends AnyFunSuite {
     assert(lines.count(_.contains("sensor")) === 1)
   }
 
+  test("panels ride on main frames and don't make frames of their own") {
+    val lines = record(1, 1000) { v =>
+      val regs = v.panel("registers")
+      var a = 0
+      regs.table(Seq("a" -> a))
+      (1 to 3).foreach { i =>
+        a = i
+        regs.table(Seq("a" -> a)) // read when the next main frame is kept
+        v.lines(Seq(i.toString), label = s"step $i")
+      }
+    }
+    assert(lines.size === 3)
+    (1 to 3).foreach(i => assert(lines(i - 1).contains(s"\"p\":{\"registers\":{\"table\":{\"keys\":[\"a\"],\"values\":[\"$i\"]")))
+  }
+
+  test("a frame that only changes a panel is still kept, and an unchanged one isn't") {
+    val lines = record(1, 1000) { v =>
+      Seq(1, 1, 2).foreach { n =>
+        v.panel("count").bars(Seq("n" -> n))
+        v.lines(Seq("same"), label = "same")
+      }
+    }
+    assert(lines.size === 2)
+    assert(lines(1).contains("\"values\":[2]"))
+  }
+
+  test("panels keep their order, and grids in panels are sent whole") {
+    val line = record(1, 1000) { v =>
+      v.panel("side").grid(Array("#.".toCharArray, ".#".toCharArray), highlight = Seq((1, 1)))
+      v.panel("ring").ring(Seq(1, 2, 3))
+      v.tick("panels only")
+    }.head
+    assert(line.contains("\"x\":{}"))
+    assert(line.contains("\"p\":{\"side\":{\"grid\":{\"rows\":[\"#.\",\".#\"],\"hl\":[[1,1]]}},\"ring\":{\"ring\":"))
+  }
+
+  test("a section clears its panels") {
+    val lines = record(1, 1000) { v =>
+      v.panel("old").bars(Seq("n" -> 1))
+      v.lines(Seq("a"))
+      v.section("next")
+      v.lines(Seq("b"))
+    }
+    assert(lines(0).contains("\"old\""))
+    assert(!lines(1).contains("\"p\""))
+  }
+
+  test("a panel's backdrop is side data marked with the panel") {
+    val lines = record(1, 1000) { v =>
+      v.panel("map").backdrop(Seq(Viz.Shape.Dot(1, 2)))
+      v.panel("map").shapes(Seq(Viz.Shape.Dot(3, 4)))
+      v.tick()
+    }
+    assert(lines.exists(_ == "{\"graph\":{\"section\":\"s\",\"panel\":\"map\",\"backdrop\":{\"layers\":[\"\"],\"items\":[[\"o\",0,1,2]]}}}"))
+  }
+
+  test("panels refuse pictures that only the main view can draw") {
+    record(1, 1000) { v =>
+      intercept[UnsupportedOperationException](v.panel("p").points(Seq((1, 2))))
+      intercept[UnsupportedOperationException](v.panel("p").graph(Seq("a"), Nil))
+    }
+  }
+
   test("thinning keeps each kept frame's own bars") {
     val lines = record(0, 4) { v => (0 until 40).foreach(i => v.bars(Seq("i" -> i), label = s"step $i")) }
     assert(lines.size <= 5)

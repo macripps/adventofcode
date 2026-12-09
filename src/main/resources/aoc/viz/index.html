@@ -151,8 +151,9 @@
     if (f.k) {
       const rows = f.rows.map(r => Array.from(r));
       const newSection = !state || state.section !== f.section || state.rows.length !== rows.length;
-      const prevX = state && state.section === f.section ? state.x : null;
-      state = { prevX, rows, base: newSection ? rows.map(r => r.slice()) : state.base, section: f.section, label: f.label || "", hl: f.hl || [], recent: [], pts: f.pts || null, graph: f.graph || null, x: f.x || null };
+      const same = state && state.section === f.section;
+      const prevX = same ? state.x : null, prevP = same ? state.p : null;
+      state = { prevX, prevP, p: f.p || null, rows, base: newSection ? rows.map(r => r.slice()) : state.base, section: f.section, label: f.label || "", hl: f.hl || [], recent: [], pts: f.pts || null, graph: f.graph || null, x: f.x || null };
     } else {
       const recent = [];
       for (const [x, y, c] of f.d) { state.rows[y][x] = c; recent.push([x, y]); }
@@ -161,6 +162,8 @@
       state.recent = recent;
       state.prevX = state.x;
       state.x = f.x || null;
+      state.prevP = state.p;
+      state.p = f.p || null;
     }
   }
   function stateFor(i) {
@@ -262,17 +265,47 @@
     if (!view.fitted || view.auto) fit();
     draw();
   }
+  // ---- layout -----------------------------------------------------------------
+  // The main picture sits at the canvas origin in `area` (so zoom, pan and hover
+  // work in canvas coordinates); side panels share the rest, each a rectangle.
+  let area = { w: 0, h: 0 }, panelRegions = [];
+  const hasMain = () => !(state && state.x && Object.keys(state.x).length === 0); // tick(): panels only
+  function layout() {
+    const W = canvas.width, H = canvas.height, dpr = window.devicePixelRatio || 1, gap = 8 * dpr;
+    const names = state && state.p ? Object.keys(state.p) : [];
+    panelRegions = [];
+    if (!names.length) { area = { w: W, h: H }; return; }
+    const k = names.length;
+    const place = (x, y, w, h) => names.forEach((name, i) => panelRegions.push({ name, ...(typeof x === "function" ? x(i) : { x, y, w, h }) }));
+    if (!hasMain()) {
+      area = { w: 0, h: 0 };
+      const cols = Math.max(1, Math.min(k, Math.round(Math.sqrt(k * W / Math.max(1, H))))), rows = Math.ceil(k / cols);
+      const pw = (W - gap * (cols + 1)) / cols, ph = (H - gap * (rows + 1)) / rows;
+      place(i => ({ x: gap + (i % cols) * (pw + gap), y: gap + Math.floor(i / cols) * (ph + gap), w: pw, h: ph }));
+    } else if (W >= H * 1.1) {
+      // Wide: panels in a column on the right.
+      const mw = Math.round(W * 0.62), pw = W - mw - 2 * gap, ph = (H - gap * (k + 1)) / k;
+      area = { w: mw, h: H };
+      place(i => ({ x: mw + gap, y: gap + i * (ph + gap), w: pw, h: ph }));
+    } else {
+      // Tall: panels in a row underneath.
+      const mh = Math.round(H * 0.6), ph = H - mh - 2 * gap, pw = (W - gap * (k + 1)) / k;
+      area = { w: W, h: mh };
+      place(i => ({ x: gap + i * (pw + gap), y: mh + gap, w: pw, h: ph }));
+    }
+  }
   function fit() {
     if (!state || !canvas.width || !canvas.height) return;
+    layout();
     view.minScale = view.maxScale = undefined;
     if (state.x && state.x.shapes) { fitShapes(); return; }
     if (state.x) { view.fitted = true; return; } // bars, rings, tables and ranges fill the canvas themselves
     if (state.graph) { fitGraph(); return; }
     const h = state.rows.length, w = Math.max(...state.rows.map(r => r.length), 1);
     const pad = 16 * (window.devicePixelRatio || 1);
-    view.scale = Math.max(0.5, Math.min((canvas.width - 2 * pad) / w, (canvas.height - 2 * pad) / h));
-    view.ox = (canvas.width - w * view.scale) / 2;
-    view.oy = (canvas.height - h * view.scale) / 2;
+    view.scale = Math.max(0.5, Math.min((area.w - 2 * pad) / w, (area.h - 2 * pad) / h));
+    view.ox = (area.w - w * view.scale) / 2;
+    view.oy = (area.h - h * view.scale) / 2;
     view.fitted = true;
   }
 
@@ -352,7 +385,7 @@
   function setGraphs(list) {
     // Side data holds graph structures and shape backdrops, both keyed by section.
     graphs = new Map((list || []).filter(g => g.nodes).map(g => [g.section, g]));
-    backdrops = new Map((list || []).filter(g => g.backdrop).map(g => [g.section, g.backdrop]));
+    backdrops = new Map((list || []).filter(g => g.backdrop).map(g => [g.panel ? g.section + "\0" + g.panel : g.section, g.backdrop]));
     sectionBoundsAt = -1;
     if (state && state.x && state.x.shapes) { view.fitted = false; fit(); draw(); }
     if (state && state.graph) { if (!view.fitted || view.auto) fit(); draw(); }
@@ -631,7 +664,7 @@
     const GAP = 2, ltr = depth * GAP >= widest;
     // A long thin chain (like a ripple-carry adder) folds into bands, back and forth,
     // so that it roughly matches the screen's shape.
-    const aspect = canvas.width && canvas.height ? canvas.width / canvas.height : 1.6, sep = widest + 2;
+    const aspect = area.w && area.h ? area.w / area.h : 1.6, sep = widest + 2;
     const bands = ltr ? Math.max(1, Math.round(Math.sqrt(depth * GAP / (aspect * sep)))) : 1;
     const per = Math.ceil(depth / bands);
     for (let v = 0; v < n; v++) {
@@ -659,9 +692,9 @@
     const L = layoutFor(G), b = graphBounds(L);
     const dpr = window.devicePixelRatio || 1, pad = 24 * dpr;
     const w = Math.max(b.maxX - b.minX, 1), h = Math.max(b.maxY - b.minY, 1);
-    view.scale = Math.max(0.5, Math.min(120 * dpr, (canvas.width - 2 * pad) / w, (canvas.height - 2 * pad) / h));
-    view.ox = canvas.width / 2 - (b.minX + b.maxX) / 2 * view.scale;
-    view.oy = canvas.height / 2 - (b.minY + b.maxY) / 2 * view.scale;
+    view.scale = Math.max(0.5, Math.min(120 * dpr, (area.w - 2 * pad) / w, (area.h - 2 * pad) / h));
+    view.ox = area.w / 2 - (b.minX + b.maxX) / 2 * view.scale;
+    view.oy = area.h / 2 - (b.minY + b.maxY) / 2 * view.scale;
     view.fitted = true;
   }
   // How far apart nodes typically are, in world units: 1 for layered layouts, and
@@ -706,13 +739,13 @@
       ctx.fillStyle = css("--muted");
       ctx.font = `${13 * dpr}px ui-sans-serif, system-ui, sans-serif`;
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText("waiting for the graph's structure…", canvas.width / 2, canvas.height / 2);
+      ctx.fillText("waiting for the graph's structure…", area.w / 2, area.h / 2);
       return;
     }
     const L = layoutFor(G);
     if (!view.fitted) fit();
     const s = view.scale, ox = view.ox, oy = view.oy, X = L.x, Y = L.y, n = L.n, es = L.es;
-    const W = canvas.width, H = canvas.height, u = s * spacing(L), r = nodeRadius(u), m = r + 2;
+    const W = area.w, H = area.h, u = s * spacing(L), r = nodeRadius(u), m = r + 2;
     const sx = i => ox + X[i] * s, sy = i => oy + Y[i] * s;
     const visible = (px, py) => px > -m && py > -m && px < W + m && py < H + m;
     // Edges, all in one path; skip those wholly off one side of the screen.
@@ -817,7 +850,7 @@
   let hitTest = null;
   const fmtCount = v => v == null ? "–" : Math.abs(v) >= 1e6 ? v.toExponential(2) : (+v.toFixed(2)).toLocaleString();
   function drawBars({ names, values, hl, total }) {
-    const dpr = window.devicePixelRatio || 1, W = canvas.width, H = canvas.height, pad = 16 * dpr;
+    const dpr = window.devicePixelRatio || 1, W = area.w, H = area.h, pad = 16 * dpr;
     const n = names.length;
     if (!n) return;
     const pos = values.filter(v => v > 0), max = Math.max(...values, 0), minPos = pos.length ? Math.min(...pos) : 1;
@@ -855,7 +888,7 @@
     };
   }
   function drawRing({ items, hl, total }) {
-    const dpr = window.devicePixelRatio || 1, W = canvas.width, H = canvas.height;
+    const dpr = window.devicePixelRatio || 1, W = area.w, H = area.h;
     const n = items.length;
     if (!n) return;
     const cx = W / 2, cy = H / 2 + 6 * dpr, R = Math.min(W, H) * 0.38;
@@ -911,7 +944,7 @@
   // A listing (if any) on the left with the current line marked, then key/value
   // rows; values that differ from the previous frame's are drawn in --recent.
   function drawTable({ keys, values, hl, listing, at }, prev) {
-    const dpr = window.devicePixelRatio || 1, W = canvas.width, H = canvas.height, pad = 20 * dpr;
+    const dpr = window.devicePixelRatio || 1, W = area.w, H = area.h, pad = 20 * dpr;
     const mono = px => `${px}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     const before = new Map();
     if (prev) prev.keys.forEach((k, i) => before.set(k, prev.values[i]));
@@ -975,7 +1008,7 @@
   // One row per name of inclusive intervals on a shared axis (the frame's domain,
   // or else the extent of what's drawn). Every interval is at least a pixel wide.
   function drawRanges({ names, rows, totals, hl, domain }) {
-    const dpr = window.devicePixelRatio || 1, W = canvas.width, H = canvas.height, pad = 20 * dpr;
+    const dpr = window.devicePixelRatio || 1, W = area.w, H = area.h, pad = 20 * dpr;
     const n = names.length;
     if (!n) return;
     let lo = Infinity, hi = -Infinity;
@@ -1054,30 +1087,32 @@
   // Bounds of a section's backdrop and every shapes frame of it loaded so far, so the
   // view doesn't jump as shapes grow.
   let sectionBoundsAt = -1, sectionBounds = new Map();
-  function fitShapes() {
+  // key: the section, or section + "\0" + panel name; pick(frame) gives that frame's shapes.
+  const mainShapes = f => f.x && f.x.shapes;
+  function fitShapes(v = view, key = state.section, pick = mainShapes) {
     if (sectionBoundsAt !== frames.length) { sectionBounds = new Map(); sectionBoundsAt = frames.length; }
-    let b = sectionBounds.get(state.section);
+    let b = sectionBounds.get(key);
     if (b === undefined) {
-      const sets = [backdrops.get(state.section)];
-      for (const f of frames) if (f.x && f.x.shapes && frames[f.sec].section === state.section) sets.push(f.x.shapes);
-      sectionBounds.set(state.section, b = shapeBounds(sets));
+      const sets = [backdrops.get(key)];
+      for (const f of frames) { const sh = pick(f); if (sh && frames[f.sec].section === state.section) sets.push(sh); }
+      sectionBounds.set(key, b = shapeBounds(sets));
     }
-    if (!b) { view.fitted = true; return; }
+    if (!b) { v.fitted = true; return; }
     const pad = 24 * (window.devicePixelRatio || 1);
     const w = Math.max(b[2] - b[0], 1e-9), h = Math.max(b[3] - b[1], 1e-9);
-    view.scale = Math.min((canvas.width - 2 * pad) / w, (canvas.height - 2 * pad) / h);
-    view.minScale = view.scale / 8;
-    view.maxScale = Math.max(view.scale * 1e7, 400);
-    view.ox = (canvas.width - w * view.scale) / 2 - b[0] * view.scale;
-    view.oy = (canvas.height - h * view.scale) / 2 - b[1] * view.scale;
-    view.fitted = true;
+    v.scale = Math.min((area.w - 2 * pad) / w, (area.h - 2 * pad) / h);
+    v.minScale = v.scale / 8;
+    v.maxScale = Math.max(v.scale * 1e7, 400);
+    v.ox = (area.w - w * v.scale) / 2 - b[0] * v.scale;
+    v.oy = (area.h - h * v.scale) / 2 - b[1] * v.scale;
+    v.fitted = true;
   }
-  function drawShapes(frameShapes) {
-    const dpr = window.devicePixelRatio || 1, s = view.scale, ox = view.ox, oy = view.oy;
+  function drawShapes(frameShapes, v = view, key = state.section, legend = true) {
+    const dpr = window.devicePixelRatio || 1, s = v.scale, ox = v.ox, oy = v.oy;
     const X = x => x * s + ox, Y = y => y * s + oy;
-    const back = backdrops.get(state.section);
-    let order = shapeLayers.get(state.section);
-    if (!order) shapeLayers.set(state.section, order = new Map());
+    const back = backdrops.get(key);
+    let order = shapeLayers.get(key);
+    if (!order) shapeLayers.set(key, order = new Map());
     for (const set of [back, frameShapes]) if (set) for (const n of set.layers) if (!order.has(n)) order.set(n, order.size);
     const marked = new Set(frameShapes.hl || []);
     const paint = (set, faint) => {
@@ -1105,7 +1140,7 @@
     };
     paint(back, true);
     paint(frameShapes, false);
-    updateLayerLegend([...order.entries()].filter(([n]) => n).map(([n, i]) => [n, marked.has(n) ? "var(--head)" : layerColour(i)]));
+    if (legend) updateLayerLegend([...order.entries()].filter(([n]) => n).map(([n, i]) => [n, marked.has(n) ? "var(--head)" : layerColour(i)]));
     hitTest = (px, py) => {
       const wx = (px - ox) / s, wy = (py - oy) / s;
       const r = v => Math.round(v).toLocaleString();
@@ -1120,14 +1155,84 @@
     };
   }
 
+  // A small grid in a panel, sent whole: fitted, coloured by glyph, highlight on top.
+  function drawPanelGrid({ rows, hl }) {
+    const dpr = window.devicePixelRatio || 1, W = area.w, H = area.h, pad = 8 * dpr;
+    const h = rows.length, w = Math.max(1, ...rows.map(r => r.length));
+    const s = Math.max(0.5, Math.min((W - 2 * pad) / w, (H - 2 * pad) / h));
+    const ox = (W - w * s) / 2, oy = (H - h * s) / 2;
+    ctx.fillStyle = css("--panel");
+    ctx.fillRect(ox, oy, w * s, h * s);
+    for (let y = 0; y < h; y++) {
+      const row = rows[y];
+      for (let x = 0; x < row.length; x++) {
+        const c = row[x];
+        if (c === " " || c === ".") continue;
+        ctx.fillStyle = c === "#" ? css("--given") : glyphColour(c);
+        ctx.fillRect(ox + x * s, oy + y * s, Math.max(1, s - (s > 4 ? 1 : 0)), Math.max(1, s - (s > 4 ? 1 : 0)));
+      }
+    }
+    ctx.fillStyle = css("--head");
+    for (const [x, y] of hl || []) ctx.fillRect(ox + x * s, oy + y * s, Math.max(1, s), Math.max(1, s));
+    hitTest = (px, py) => {
+      const x = Math.floor((px - ox) / s), y = Math.floor((py - oy) / s), row = rows[y];
+      return row && x >= 0 && x < row.length ? `(${x}, ${y}) ${JSON.stringify(row[x])}` : null;
+    };
+  }
+
+  function drawPanel(region) {
+    const dpr = window.devicePixelRatio || 1, x = state.p[region.name], prev = state.prevP && state.prevP[region.name];
+    const titleH = 20 * dpr;
+    ctx.save();
+    ctx.fillStyle = css("--panel");
+    ctx.fillRect(region.x, region.y, region.w, region.h);
+    ctx.strokeStyle = css("--border"); ctx.lineWidth = dpr;
+    ctx.strokeRect(region.x + 0.5, region.y + 0.5, region.w - 1, region.h - 1);
+    ctx.fillStyle = css("--muted"); ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.font = `${11 * dpr}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.fillText(region.name, region.x + 8 * dpr, region.y + titleH / 2 + 2 * dpr);
+    const inner = { x: region.x, y: region.y + titleH, w: region.w, h: region.h - titleH };
+    ctx.beginPath(); ctx.rect(inner.x, inner.y, inner.w, inner.h); ctx.clip();
+    ctx.translate(inner.x, inner.y);
+    const saved = area;
+    area = { w: inner.w, h: inner.h };
+    hitTest = null;
+    if (x.bars) drawBars(x.bars);
+    else if (x.ring) drawRing(x.ring);
+    else if (x.table) drawTable(x.table, prev && prev.table);
+    else if (x.ranges) drawRanges(x.ranges);
+    else if (x.grid) drawPanelGrid(x.grid);
+    else if (x.shapes) {
+      const key = state.section + "\0" + region.name, v = {};
+      fitShapes(v, key, f => f.p && f.p[region.name] && f.p[region.name].shapes);
+      drawShapes(x.shapes, v, key, false);
+    }
+    region.inner = inner;
+    region.hit = hitTest;
+    area = saved;
+    ctx.restore();
+  }
+
   function draw() {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = css("--bg");
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (state) layout(); else { area = { w: canvas.width, h: canvas.height }; panelRegions = []; }
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, area.w, area.h); ctx.clip();
+    drawMain();
+    ctx.restore();
+    const mainHit = hitTest;
+    for (const r of panelRegions) drawPanel(r);
+    hitTest = mainHit;
+  }
+
+  function drawMain() {
     updateLayerLegend();
     updateStateLegend();
     if (!state) return;
     hitTest = null;
+    if (!hasMain()) { $("legend-changes").hidden = true; $("legend-groups").hidden = true; return; }
     if (state.x && (state.x.bars || state.x.ring || state.x.table || state.x.ranges || state.x.shapes)) {
       $("legend-changes").hidden = true;
       $("legend-groups").hidden = true;
@@ -1155,7 +1260,7 @@
     const recentSet = new Set(state.recent.map(([x, y]) => y * 1e6 + x));
     // Only draw what's on screen.
     const x0 = Math.max(0, Math.floor(-ox / s)), y0 = Math.max(0, Math.floor(-oy / s));
-    const x1 = Math.ceil((canvas.width - ox) / s), y1 = Math.min(rows.length, Math.ceil((canvas.height - oy) / s));
+    const x1 = Math.ceil((area.w - ox) / s), y1 = Math.min(rows.length, Math.ceil((area.h - oy) / s));
 
     const mode = colourMode();
     $("legend-changes").hidden = mode !== "changes";
@@ -1492,6 +1597,7 @@
   canvas.addEventListener("wheel", e => {
     e.preventDefault();
     const dpr = window.devicePixelRatio || 1, mx = e.offsetX * dpr, my = e.offsetY * dpr;
+    if (mx >= area.w || my >= area.h) return; // over a panel
     const k = Math.exp(-e.deltaY * 0.0015);
     const ns = Math.max(view.minScale ?? 0.5, Math.min(view.maxScale ?? 200, view.scale * k));
     view.ox = mx - (mx - view.ox) * ns / view.scale;
@@ -1513,6 +1619,18 @@
     }
     const tip = $("tip");
     if (!state) return;
+    const px = e.offsetX * dpr, py = e.offsetY * dpr;
+    const region = panelRegions.find(r => r.inner && px >= r.inner.x && px < r.inner.x + r.inner.w && py >= r.inner.y && py < r.inner.y + r.inner.h);
+    if (region || px >= area.w || py >= area.h) {
+      const text = region && region.hit ? region.hit(px - region.inner.x, py - region.inner.y) : null;
+      if (text) {
+        tip.style.display = "block";
+        tip.textContent = text;
+        tip.style.left = Math.min(e.offsetX + 14, canvas.clientWidth - tip.offsetWidth - 4) + "px";
+        tip.style.top = (e.offsetY + 14) + "px";
+      } else tip.style.display = "none";
+      return;
+    }
     if (hitTest) {
       const text = hitTest(e.offsetX * dpr, e.offsetY * dpr);
       if (text) {

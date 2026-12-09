@@ -14,6 +14,7 @@ class Day20 extends NewDay(2024, 20) {
 
       var timeSaves = 0
       val cells = grid.map(_.clone())
+      val saved = mutable.Map[Int, Int]().withDefaultValue(0)
       path.indices.foreach { i =>
         val pt = path(i)
         val exits = mutable.Buffer[Point]()
@@ -23,9 +24,10 @@ class Day20 extends NewDay(2024, 20) {
           if (possibleSkip >= i + 100) {
             timeSaves = timeSaves + 1
             exits += possibleJump
+            saved(possibleSkip - i) += 1
           }
         }
-        showStep(cells, pt, i, exits, timeSaves)
+        showStep(cells, pt, i, exits, timeSaves, saved)
       }
       timeSaves
     }
@@ -56,6 +58,7 @@ class Day20 extends NewDay(2024, 20) {
       var timeSaves = 0
       val max = 100
       val cells = grid.map(_.clone())
+      val saved = mutable.Map[Int, Int]().withDefaultValue(0)
       path.indices.dropRight(max).foreach { i =>
         val exits = mutable.Buffer[Point]()
         path.indices.drop(i + max).foreach { j =>
@@ -63,19 +66,25 @@ class Day20 extends NewDay(2024, 20) {
             if ((j - i) - path(i).manhattanDistanceTo(path(j)) >= max) {
               timeSaves = timeSaves + 1
               exits += path(j)
+              saved((j - i) - path(i).manhattanDistanceTo(path(j))) += 1
             }
           }
         }
-        showStep(cells, path(i), i, exits, timeSaves)
+        showStep(cells, path(i), i, exits, timeSaves, saved)
       }
       timeSaves
     }
   }
 
-  /** The track with a trail behind the racer, and the cheat exits worth taking from here. */
-  private[this] def showStep(cells: Array[Array[Char]], pt: Point, i: Int, exits: Iterable[Point], total: Int): Unit = {
+  /**
+   * The track with a trail behind the racer, and the cheat exits worth taking from
+   * here; beside it, the cheats found so far by time saved, in buckets of 500.
+   */
+  private[this] def showStep(cells: Array[Array[Char]], pt: Point, i: Int, exits: Iterable[Point], total: Int, saved: collection.Map[Int, Int]): Unit = {
     cells(pt.y)(pt.x) = 'o'
     viz.metric("cheats worth taking", total)
+    viz.panel("cheats by time saved").bars(
+      saved.groupMapReduce(_._1 / 500)(_._2)(_ + _).toSeq.sorted.map { case (b, n) => s"${b * 500}+ ps" -> n.toDouble })
     viz.grid(cells, s"picosecond $i: ${exits.size} cheats from here, $total so far", (pt +: exits.toSeq).map(p => (p.x, p.y)))
   }
 

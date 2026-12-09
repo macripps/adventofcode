@@ -148,12 +148,17 @@ Pure-maths days are left out on purpose: there's nothing to step through.
 
 ## Open questions
 
-- **Which call is a frame?** Today every `grid` call is a candidate frame.
-  With several panels, either any call ticks, or only calls on the main panel
-  do (others just update state). Proposed: an explicit `viz.tick()`, with
-  `grid` / `points` ticking implicitly so simple days need one call.
-- **Panel layout.** Automatic (largest panel gets the most space) should be
-  enough; revisit if a day needs two big pictures side by side.
+- **Which call is a frame?** Settled: calls on the main picture make frames;
+  calls on `viz.panel(name)` only update that panel, and the next kept frame
+  carries every panel (frame field `p`, keyed by name, each sent whole). Runs
+  with only panels use `viz.tick(label)`.
+- **Panel layout.** Done automatically: the main picture keeps 62% of the width
+  (or 60% of the height on a tall window) with zoom and pan, and panels share the
+  rest, titled and fitted, each with its own hover. With no main picture they
+  tile the canvas. Panels take bars, rings, tables, ranges, shapes (with a
+  per-panel backdrop) and small grids; points, layers and graphs are main-only.
+  Examples: 2023/22 (side view), 2024/20 (cheats by time saved), 2020/23 (the
+  move). Revisit if a day needs two big zoomable pictures.
 - **Intcode.** The 2019 machines mostly matter for what they *draw* (2019/11
   painting robot, 2019/13 breakout, 2019/15 droid map), which is `points`, plus
   a `table` for registers. A dedicated memory heat map is probably not worth it.

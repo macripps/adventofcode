@@ -191,6 +191,25 @@ without `-viz`. 2016 day 20 (firewall rules), 2023 day 18 (the lagoon), 2025 day
 9 (rectangles inside the tile loop) and 2022 day 15 part 1 (sensors) are wired up
 as examples.
 
+### Panels
+
+To show more than one picture, put the extras in named side panels:
+
+```scala
+viz.panel("registers").table(Seq("a" -> a, "pc" -> pc))
+viz.panel("side view").grid(side)
+viz.grid(front, s"step $n")   // the main picture: this call makes the frame
+```
+
+Panel calls don't make frames; the next frame on the main picture carries every
+panel's latest state (read only then, so it's cheap to update them often). Use
+`viz.tick(label)` if everything is in panels. Panels take `bars`, `ring`,
+`table`, `ranges`, `shapes` (each panel can have its own `backdrop`) and small
+`grid`s; points and graphs only go on the main picture. The main picture keeps
+zoom and pan; panels sit beside it (or below on a tall window), each fitted to
+its space. 2023 day 22 (side view), 2024 day 20 (cheats by time saved) and 2020
+day 23 (each move) are wired up as examples.
+
 ### Charts
 
 For anything that isn't a grid, or alongside one, `viz.metric` charts a number

@@ -82,6 +82,7 @@ class Day23 extends NewDay(2020, 23) {
    */
   private[this] def showMove(array: Array[Int], current: Int, a: Int, b: Int, c: Int, d: Int): Unit = {
     val circle = LazyList.iterate(current)(array(_))
+    viz.panel("move").table(Seq("current" -> current, "picked up" -> s"$a $b $c", "destination" -> d, "next current" -> array(current)), highlight = Seq("picked up"))
     viz.ring(circle, s"from $current: picked up $a $b $c, put them after $d",
       highlight = Seq(a, b, c).view.map(x => circle.take(Viz.RingShown).indexOf(x)), total = array.length - 1)
   }
