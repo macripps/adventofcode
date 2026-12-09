@@ -10,6 +10,7 @@ class Day25 extends NewDay(2021, 25) {
       val grid = in.map(_.toCharArray)
       var step = 0
       var moved = true
+      viz.grid(grid, "start")
       while (moved) {
         if (debug()) {
           println("==== " + step + " ====")
@@ -51,6 +52,9 @@ class Day25 extends NewDay(2021, 25) {
         if (toMoveSouth.nonEmpty) {
           moved = true
         }
+        viz.metric("moved east", toMoveEast.size)
+        viz.metric("moved south", toMoveSouth.size)
+        viz.grid(grid, s"step $step: ${toMoveEast.size} east, ${toMoveSouth.size} south")
       }
       step.toString
     }

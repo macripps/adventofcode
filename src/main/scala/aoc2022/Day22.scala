@@ -26,6 +26,12 @@ class Day22 extends NewDay(2022, 22) {
       var current = grid.filter(pt => pt._1.y == 1 && pt._2 == '.').minBy(pt => pt._1.x)._1
       var facing = 0 // Right
       var inst = 0
+      // The net with a trail of facing arrows, one frame per instruction.
+      val width = gridT.map(_.length).max
+      val cells = gridT.map(_.padTo(width, ' ').toCharArray).toArray
+      var wraps = 0
+      def mark(): Unit = cells(current.y - 1)(current.x - 1) = ">v<^" (facing)
+      mark()
       while (inst < instructions.length) {
         if (instructions.charAt(inst) == 'L') {
           facing = (facing + 3) % 4
@@ -53,7 +59,9 @@ class Day22 extends NewDay(2022, 22) {
                 next = wrapOnTorus(grid.keys, next, facing)
               }
               if (grid(next) == '.') {
+                if (!(math.abs(next.x - current.x) + math.abs(next.y - current.y) == 1)) wraps += 1
                 current = next
+                mark()
               } else {
                 // Must be a wall
                 break()
@@ -61,6 +69,8 @@ class Day22 extends NewDay(2022, 22) {
             }
           }
         }
+        mark()
+        viz.grid(cells, s"${inst * 100 / instructions.length}% through the path, $wraps wraps", Seq((current.x - 1, current.y - 1)))
       }
       (1000 * current.y) + (4 * current.x) + facing
     }
@@ -86,6 +96,12 @@ class Day22 extends NewDay(2022, 22) {
       var current = grid.filter(pt => pt._1.y == 1 && pt._2 == '.').minBy(pt => pt._1.x)._1
       var facing = 0 // Right
       var inst = 0
+      // The net with a trail of facing arrows, one frame per instruction.
+      val width = gridT.map(_.length).max
+      val cells = gridT.map(_.padTo(width, ' ').toCharArray).toArray
+      var wraps = 0
+      def mark(): Unit = cells(current.y - 1)(current.x - 1) = ">v<^" (facing)
+      mark()
       while (inst < instructions.length) {
         println("(" + (current.y-1) + ", " + (current.x-1) + ") " + facing)
         if (instructions.charAt(inst) == 'L') {
@@ -116,7 +132,9 @@ class Day22 extends NewDay(2022, 22) {
                 facing = nxt._2
               }
               if (grid(next) == '.') {
+                if (!(math.abs(next.x - current.x) + math.abs(next.y - current.y) == 1)) wraps += 1
                 current = next
+                mark()
               } else {
                 // Must be a wall
                 break()
@@ -124,6 +142,8 @@ class Day22 extends NewDay(2022, 22) {
             }
           }
         }
+        mark()
+        viz.grid(cells, s"${inst * 100 / instructions.length}% through the path, $wraps wraps", Seq((current.x - 1, current.y - 1)))
       }
       (1000 * current.y) + (4 * current.x) + facing
     }

@@ -77,13 +77,17 @@ class Day23 extends NewDay(2023, 23) {
 
   private[this] def go(grid: Array[Array[Char]], start: Point, end: Point): Int = {
     var longestPath = Int.MinValue
+    var hikes = 0
     val toOpen = mutable.Stack[(Point, Set[Point])]((start, Set(start)))
     while (toOpen.nonEmpty) {
       val (at, seen) = toOpen.pop()
+      viz.metric("stack", toOpen.size)
       if (at == end) {
+        hikes += 1
         if (seen.size > longestPath) {
           longestPath = seen.size
         }
+        viz.grid(grid, s"hike $hikes: ${seen.size - 1} steps (longest ${longestPath - 1})", seen.map(p => (p.x, p.y)))
       } else {
         val ns = grid(at.y)(at.x) match {
           case '.' => at.neighbours.filter { pt =>

@@ -117,9 +117,11 @@ Old recordings (no `p`) are read as a single `grid` panel, so existing
    `viz.nodes` frame is a one-row grid with one cell per node (`U+0100` +
    state), the path carried in the ordered highlight list. Keyframes carry
    `graph.states`. The viewer lays out in the browser: force-directed with
-   cell-binned repulsion for undirected graphs, layered for directed ones
+   cell-binned repulsion for undirected graphs (started from pivot MDS, so
+   meshes such as 2026/6's 41×41 square unfold instead of folding over
+   themselves), layered for directed ones
    (pulled forward to their successors, and folded into bands when long and
-   thin). Examples: 2021/12, 2024/23, 2024/24. 2023/25 (the wire cut) is the
+   thin). Examples: 2021/12, 2024/23, 2024/24, 2026/6. 2023/25 (the wire cut) is the
    obvious next one now that the 2023 package builds again (see
    [future-work.md](future-work.md)). Format wart: structure lines and
    keyframes both use a `graph` key; the viewer tells them apart by
@@ -148,3 +150,33 @@ Pure-maths days are left out on purpose: there's nothing to step through.
   graphs), libraries such as three.js, elkjs/dagre or d3-force can be fetched
   and bundled with `aspect_rules_js` (the repo already uses `aspect_bazel_lib`)
   into the resources jar beside `index.html`, keeping replays self-contained.
+
+## Later-day puzzles
+
+Big end-of-year puzzles make the best visualisations. Wired up so far, beyond
+the primitive examples above:
+
+| Day | What you see |
+|---|---|
+| 2020/20 Jurassic Jigsaw | tiles placed one by one in their chosen orientation, then the 8 orientations of the stitched image with the sea monsters highlighted |
+| 2017/21 Fractal Art | each round's image split into blocks, every block swapped for its enhancement in turn, with a lit-pixels chart |
+| 2022/22 Monkey Map | the walk across the cube net as a trail of facing arrows, with a wrap count |
+| 2026/4 barcode | each candidate period: the barcode folded at that width, with the first clash highlighted |
+| 2015/18 lights | Game of Life for 100 generations, stuck corners highlighted in part 2, lights-on chart |
+| 2021/20 trench map | the image enhanced in place over its final extent, the infinite background flipping between lit and dark |
+| 2021/25 sea cucumbers | the east and south herds jamming into diagonal bands until gridlock, with moves-per-step charts |
+| 2016/24 air ducts | every A* path between pairs of numbered spots, then each shorter visiting order as a whole route |
+| 2023/21 step counter | part 1's parity checkerboard; part 2's flood across the tiled garden as a growing diamond (`viz.layers`) |
+| 2023/23 long walk | every hike the part 1 DFS completes, with the longest so far and a stack-size chart (part 2 is too slow to record) |
+| 2024/20 race condition | the racer's trail along the track, with the cheat exits worth taking from each position |
+
+Days with a Python solution in the repo (`git ls-files '*.py'`) are skipped:
+their Scala is likely not the version that worked.
+
+Candidates still to do:
+
+- 2017/22 virus carrier, 2020/24 hex tiles: sparse grids, so `viz.points`/`viz.layers`
+  (hex needs axial coordinates mapped to offset rows).
+- 2023/22 sand slabs: 3-D, so waits on `voxels` (or a side-on projection as points).
+- 2018/17 reservoir: deliberately left alone, since it's still being solved.
+- 2018/18, 2018/20, 2018/22 and 2019/18, 2019/20, 2019/24 aren't in the repo.

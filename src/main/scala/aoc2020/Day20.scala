@@ -23,7 +23,28 @@ class Day20 extends NewDay(2020, 20) {
 
   def solution(values: List[Tile]): Map[Point, TilePosition] = {
     val map = Map(Point(0, 0) -> TilePosition(values.head, 0, Point(0, 0)))
+    bounds = (0, 0, 0, 0)
+    showMap(map, Point(0, 0), s"start with tile ${values.head.id}")
     solve(map, values.tail)
+  }
+
+  // Bounds of the assembled map so far, in tiles. They only grow, so the view stays put.
+  private[this] var bounds = (0, 0, 0, 0)
+
+  /** The assembled tiles with a gap between each, the newest outlined. */
+  private[this] def showMap(map: Map[Point, TilePosition], placed: Point, label: String): Unit = {
+    val (x0, y0, x1, y1) = map.keys.foldLeft(bounds) { case ((a, b, c, d), p) => (a min p.x, b min p.y, c max p.x, d max p.y) }
+    bounds = (x0, y0, x1, y1)
+    val w = map.values.head.grid.contents.length
+    val cells = Array.fill((y1 - y0 + 1) * (w + 1) - 1, (x1 - x0 + 1) * (w + 1) - 1)(' ')
+    map.foreach { case (p, tp) =>
+      val ox = (p.x - x0) * (w + 1)
+      val oy = (p.y - y0) * (w + 1)
+      tp.grid.contents.zipWithIndex.foreach { case (row, y) => row.zipWithIndex.foreach { case (c, x) => cells(oy + y)(ox + x) = c } }
+    }
+    val ox = (placed.x - x0) * (w + 1)
+    val oy = (placed.y - y0) * (w + 1)
+    viz.grid(cells, label, (0 until w).flatMap(i => Seq((ox + i, oy), (ox + i, oy + w - 1), (ox, oy + i), (ox + w - 1, oy + i))).distinct)
   }
 
   def solve(map: Map[Point, TilePosition], available: List[Tile]): Map[Point, TilePosition] = {
@@ -41,7 +62,9 @@ class Day20 extends NewDay(2020, 20) {
             val tile = available(tileIdx)
             tile.grids.indices.foreach { orientation =>
               if (neighbours.forall { it => tile.grids(orientation).fitsAgainst(it.grid, p.directionTo(it.point)) }) {
-                val result = solve(map + (p -> TilePosition(tile, orientation, p)), available.take(tileIdx) ++ available.drop(tileIdx + 1))
+                val next = map + (p -> TilePosition(tile, orientation, p))
+                showMap(next, p, s"placed tile ${tile.id} (orientation $orientation), ${available.size - 1} left")
+                val result = solve(next, available.take(tileIdx) ++ available.drop(tileIdx + 1))
                 if (result.nonEmpty) {
                   grandResult = result
                   break()
@@ -109,7 +132,8 @@ class Day20 extends NewDay(2020, 20) {
           |#    ##    ##    ###
           | #  #  #  #  #  #   """.stripMargin.split("\n").map(_.toCharArray)
 
-      val monsterCounts = Grid(outputGrid).allOrientations.map { grid =>
+      viz.section("sea monsters")
+      val monsterCounts = Grid(outputGrid).allOrientations.zipWithIndex.map { case (grid, orientation) =>
         val c = grid.contents
         (0 until c.length - 3).foreach { y =>
           (0 until c(y).length - 20).foreach { x =>
@@ -147,6 +171,9 @@ class Day20 extends NewDay(2020, 20) {
             }
           }
         }
+        val monsters = c.map(_.count(_ == 'Z')).sum / 15
+        viz.grid(c, s"orientation $orientation: $monsters sea monsters",
+          highlight = for (y <- c.indices; x <- c(y).indices if c(y)(x) == 'Z') yield (x, y))
         c.map(_.count(x => x == '#')).sum
       }.min
 

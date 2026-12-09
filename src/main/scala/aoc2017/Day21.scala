@@ -21,6 +21,30 @@ class Day21 extends NewDay(2017, 21) {
     }
   }
 
+  /**
+   * The image split into blocks with a gap between each, then each block swapped
+   * for its enhancement in turn (one frame per block while there are few enough).
+   */
+  private[this] def showRound(round: Int, split: Array[Array[Grid]], result: Array[Array[Grid]], dlt: Int): Unit = {
+    val n = result.length
+    val pitch = dlt + 1
+    if (n * pitch > MaxShown) return
+    val disp = Array.fill(n * pitch - 1, n * pitch - 1)(' ')
+    def put(g: Grid, by: Int, bx: Int): Unit =
+      g.contents.zipWithIndex.foreach { case (row, y) => row.zipWithIndex.foreach { case (c, x) => disp(by * pitch + y)(bx * pitch + x) = c } }
+    for (y <- 0 until n; x <- 0 until n) put(split(y)(x), y, x)
+    viz.grid(disp, s"round $round: split into ${n}×$n blocks of ${dlt - 1}")
+    val perBlock = n * n <= 400
+    for (y <- 0 until n; x <- 0 until n) {
+      put(result(y)(x), y, x)
+      if (perBlock) {
+        val outline = (0 until dlt).flatMap(i => Seq((x * pitch + i, y * pitch), (x * pitch + i, y * pitch + dlt - 1), (x * pitch, y * pitch + i), (x * pitch + dlt - 1, y * pitch + i)))
+        viz.grid(disp, s"round $round: enhanced block ${y * n + x + 1} of ${n * n}", outline.distinct)
+      }
+    }
+    if (!perBlock) viz.grid(disp, s"round $round: all ${n * n} blocks enhanced")
+  }
+
   def result(input: Array[String], its: Int): String = {
     val rules = mutable.Map[String, Grid]()
     var grid = start
@@ -41,7 +65,8 @@ class Day21 extends NewDay(2017, 21) {
       rules.put(grid.flipV.rotate.singleLine, v)
     }
 
-    (1 to its).foreach { _ =>
+    viz.grid(grid.contents, "start")
+    (1 to its).foreach { round =>
       var newSize = 0
       var dlt = 0
       val split: Array[Array[Grid]] = if (grid.contents.length % 2 == 0) {
@@ -60,6 +85,7 @@ class Day21 extends NewDay(2017, 21) {
         }
       }
 
+      showRound(round, split, result, dlt)
       val nc = Array.ofDim[Char](newSize, newSize)
 
       result.indices.foreach { y =>
@@ -73,6 +99,8 @@ class Day21 extends NewDay(2017, 21) {
       }
 
       grid = Grid(nc)
+      viz.metric("lit pixels", grid.count)
+      if (newSize <= MaxShown) viz.grid(nc, s"round $round: ${newSize}×$newSize, ${grid.count} lit")
     }
 
     grid.count.toString
@@ -80,6 +108,7 @@ class Day21 extends NewDay(2017, 21) {
 }
 
 object Day21 {
+  private val MaxShown = 1000
   case class Grid(contents: Array[Array[Char]]) {
 
     def rotate: Grid = {

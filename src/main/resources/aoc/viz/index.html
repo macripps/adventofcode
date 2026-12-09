@@ -188,6 +188,14 @@
   const EMPTY = new Set([".", " "]);
   const PALETTE = ["#2f9e44", "#9c36b5", "#e8590c", "#1098ad", "#c2255c", "#5c940d", "#3b5bdb", "#d9480f"];
   const hash = c => { let h = 0; for (const ch of c) h = (h * 31 + ch.codePointAt(0)) >>> 0; return h; };
+  // Each character gets the next unused palette colour when first drawn, so a few
+  // symbols never share one (hashing collided: r/b and g/o did).
+  const glyphColours = new Map();
+  const glyphColour = c => {
+    let col = glyphColours.get(c);
+    if (!col) { col = PALETTE[glyphColours.size % PALETTE.length]; glyphColours.set(c, col); }
+    return col;
+  };
 
   // ---- joined pieces ---------------------------------------------------------
   // Cells whose pipes meet are joined; each joined piece is named by its first cell
@@ -376,12 +384,98 @@
       const r = mulberry(hash(String(L.G.nodes[i])) ^ Math.imul(i + 1, 0x9e3779b9));
       L.x[i] = (r() - 0.5) * side; L.y[i] = (r() - 0.5) * side;
     }
+    // Start from pivot MDS where it works, so grids and meshes unfold instead of
+    // folding over themselves; the forces then only polish, starting cooler.
+    L.mds = n >= 10 && pivotMDS(L);
     L.iters = n <= 300 ? 600 : n <= 3000 ? 450 : 300;
     // Weaker springs in dense graphs, or they pull everything into a clump.
     L.spring = 3 / Math.max(3, L.es.length / Math.max(1, n));
-    L.t0 = side / 6; L.t1 = 0.005;
+    L.t0 = L.mds ? 0.5 : side / 6; L.t1 = 0.005;
     L.dx = new Float64Array(n); L.dy = new Float64Array(n);
     L.cell = new Int32Array(n); L.order = new Int32Array(n); L.start = new Int32Array(64);
+  }
+  // Pivot MDS (Brandes & Pich): hop distances from k far-apart pivots, squared and
+  // double-centred, projected onto the top two eigenvectors of BᵀB. Positions come
+  // out in hops, matching the ideal edge length. False if it can't help (e.g. the
+  // graph is mostly disconnected), leaving the random start.
+  function pivotMDS(L) {
+    const { n, es } = L, k = Math.min(50, n);
+    const off = new Int32Array(n + 1);
+    for (let e = 0; e < es.length; e++) off[es[e] + 1]++;
+    for (let i = 0; i < n; i++) off[i + 1] += off[i];
+    const adj = new Int32Array(es.length), fill = off.slice(0, n);
+    for (let e = 0; e < es.length; e += 2) { adj[fill[es[e]]++] = es[e + 1]; adj[fill[es[e + 1]]++] = es[e]; }
+    const D = new Float64Array(n * k), minD = new Float64Array(n).fill(Infinity), queue = new Int32Array(n);
+    let pivot = 0;
+    for (let i = 1; i < n; i++) if (L.deg[i] > L.deg[pivot]) pivot = i;
+    for (let p = 0; p < k; p++) {
+      const d = new Int32Array(n).fill(-1);
+      let h = 0, t = 0, far = 0, reached = 0;
+      d[pivot] = 0; queue[t++] = pivot;
+      while (h < t) {
+        const u = queue[h++]; reached++;
+        if (d[u] > far) far = d[u];
+        for (let a = off[u]; a < off[u + 1]; a++) { const v = adj[a]; if (d[v] < 0) { d[v] = d[u] + 1; queue[t++] = v; } }
+      }
+      if (p === 0 && reached < 0.8 * n) return false;
+      for (let i = 0; i < n; i++) {
+        const di = d[i] < 0 ? far + 1 : d[i];
+        D[i * k + p] = di * di;
+        if (di < minD[i]) minD[i] = di;
+      }
+      let next = 0;
+      for (let i = 1; i < n; i++) if (minD[i] > minD[next]) next = i;
+      if (minD[next] === 0) { return false; }
+      pivot = next;
+    }
+    // Double-centre: B = -1/2 (D - row means - column means + grand mean).
+    const col = new Float64Array(k); let grand = 0;
+    for (let i = 0; i < n; i++) {
+      let row = 0;
+      for (let p = 0; p < k; p++) { row += D[i * k + p]; col[p] += D[i * k + p]; }
+      row /= k; grand += row;
+      for (let p = 0; p < k; p++) D[i * k + p] -= row;
+    }
+    grand /= n;
+    for (let p = 0; p < k; p++) col[p] /= n;
+    for (let i = 0; i < n; i++) for (let p = 0; p < k; p++) D[i * k + p] = -0.5 * (D[i * k + p] - col[p] + grand);
+    // C = BᵀB (k×k), then its top two eigenvectors by power iteration with deflation.
+    const C = new Float64Array(k * k);
+    for (let i = 0; i < n; i++) {
+      const o = i * k;
+      for (let p = 0; p < k; p++) { const b = D[o + p]; if (b) for (let q = p; q < k; q++) C[p * k + q] += b * D[o + q]; }
+    }
+    for (let p = 0; p < k; p++) for (let q = 0; q < p; q++) C[p * k + q] = C[q * k + p];
+    const vecs = [], vals = [];
+    for (let c = 0; c < 2; c++) {
+      let v = new Float64Array(k).map((_, i) => Math.sin(i * 12.9898 + c * 78.233) + 1.5), lambda = 0;
+      for (let it = 0; it < 200; it++) {
+        const w = new Float64Array(k);
+        for (let p = 0; p < k; p++) { let sum = 0; for (let q = 0; q < k; q++) sum += C[p * k + q] * v[q]; w[p] = sum; }
+        for (const u of vecs) { let dot = 0; for (let p = 0; p < k; p++) dot += w[p] * u[p]; for (let p = 0; p < k; p++) w[p] -= dot * u[p]; }
+        let norm = 0; for (let p = 0; p < k; p++) norm += w[p] * w[p];
+        norm = Math.sqrt(norm);
+        if (!(norm > 1e-12)) break;
+        lambda = norm;
+        for (let p = 0; p < k; p++) w[p] /= norm;
+        v = w;
+      }
+      vecs.push(v); vals.push(lambda);
+    }
+    if (!(vals[1] > 1e-9)) return false;
+    // Coordinates are B·v, scaled together so the mean edge length is 1 (a hop).
+    for (let c = 0; c < 2; c++) {
+      const v = vecs[c], out = c ? L.y : L.x;
+      for (let i = 0; i < n; i++) { let sum = 0; for (let p = 0; p < k; p++) sum += D[i * k + p] * v[p]; out[i] = sum; }
+    }
+    let len = 0;
+    for (let e = 0; e < es.length; e += 2) len += Math.hypot(L.x[es[e]] - L.x[es[e + 1]], L.y[es[e]] - L.y[es[e + 1]]);
+    len /= Math.max(1, es.length / 2);
+    if (!(len > 1e-12)) return false;
+    for (let i = 0; i < n; i++) { L.x[i] /= len; L.y[i] /= len; }
+    // Nudge exact duplicates apart (e.g. leaves hanging off the same node).
+    for (let i = 0; i < n; i++) { const r = mulberry(i + 1); L.x[i] += (r() - 0.5) * 0.2; L.y[i] += (r() - 0.5) * 0.2; }
+    return true;
   }
   function forceIteration(L) {
     const { n, x, y, dx, dy, es } = L;
@@ -394,7 +488,7 @@
     }
     cx /= n; cy /= n;
     // The repulsion reaches further early on, so folds can open out, then settles to REPEL.
-    const R = REPEL + (REPEL_EARLY - REPEL) * Math.max(0, 1 - L.iter / (0.4 * L.iters)), R2 = R * R;
+    const R = L.mds ? REPEL : REPEL + (REPEL_EARLY - REPEL) * Math.max(0, 1 - L.iter / (0.4 * L.iters)), R2 = R * R;
     if (n <= 300) {
       for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
         let ddx = x[i] - x[j], ddy = y[i] - y[j], d2 = ddx * ddx + ddy * ddy;
@@ -785,7 +879,7 @@
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.font = `${Math.floor(s * 0.75)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
       for (const [c, px, py, kind] of glyphs) {
-        const color = kind === "recent" ? css("--recent") : PALETTE[hash(c) % PALETTE.length];
+        const color = kind === "recent" ? css("--recent") : glyphColour(c);
         if (s >= 9) { ctx.fillStyle = color; ctx.fillText(c, px + half, py + half + s * 0.04); }
         else { ctx.fillStyle = color; ctx.fillRect(px, py, s, s); }
       }

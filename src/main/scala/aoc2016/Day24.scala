@@ -2,6 +2,8 @@ package aoc2016
 
 import aoc.{NewDay, Point, Search}
 
+import scala.collection.mutable
+
 class Day24 extends NewDay(2016, 24) {
   part(1) {
     execute { in =>
@@ -16,12 +18,16 @@ class Day24 extends NewDay(2016, 24) {
       }
       val locations = locs.result()
       val ptDistances = Map.newBuilder[(Int, Int), Int]
+      val paths = mutable.Map[(Int, Int), List[Point]]()
       locations.keys.toList.combinations(2).foreach { xs =>
         val start = locations(xs.head)
         val goal = locations(xs(1))
         val path = Search.AStar[Point](start, goal, x => x.neighbours.filter { p => grid(p.y)(p.x) != '#' }, x => x.manhattanDistanceTo(goal))
         ptDistances.addOne((xs.head, xs(1)), path.length - 1)
         ptDistances.addOne((xs(1), xs.head), path.length - 1)
+        paths((xs.head, xs(1))) = path
+        paths((xs(1), xs.head)) = path.reverse
+        viz.grid(grid, s"shortest path ${xs.head} to ${xs(1)}: ${path.length - 1} steps", path.map(p => (p.x, p.y)))
       }
       val distances = ptDistances.result()
       var minDistance = Int.MaxValue
@@ -32,6 +38,8 @@ class Day24 extends NewDay(2016, 24) {
           thisDistance += distances(route(i), route(i+1))
         }
         if (thisDistance < minDistance) {
+          viz.grid(grid, s"best route so far ${route.mkString("→")}: $thisDistance steps",
+            route.indices.dropRight(1).flatMap(i => paths((route(i), route(i + 1)))).map(p => (p.x, p.y)))
           println(route.toString() + ": " + thisDistance)
           minDistance = thisDistance
         }
@@ -55,12 +63,16 @@ class Day24 extends NewDay(2016, 24) {
       }
       val locations = locs.result()
       val ptDistances = Map.newBuilder[(Int, Int), Int]
+      val paths = mutable.Map[(Int, Int), List[Point]]()
       locations.keys.toList.combinations(2).foreach { xs =>
         val start = locations(xs.head)
         val goal = locations(xs(1))
         val path = Search.AStar[Point](start, goal, x => x.neighbours.filter { p => grid(p.y)(p.x) != '#' }, x => x.manhattanDistanceTo(goal))
         ptDistances.addOne((xs.head, xs(1)), path.length - 1)
         ptDistances.addOne((xs(1), xs.head), path.length - 1)
+        paths((xs.head, xs(1))) = path
+        paths((xs(1), xs.head)) = path.reverse
+        viz.grid(grid, s"shortest path ${xs.head} to ${xs(1)}: ${path.length - 1} steps", path.map(p => (p.x, p.y)))
       }
       val distances = ptDistances.result()
       var minDistance = Int.MaxValue
@@ -71,6 +83,8 @@ class Day24 extends NewDay(2016, 24) {
           thisDistance += distances(route(i), route(i+1))
         }
         if (thisDistance < minDistance) {
+          viz.grid(grid, s"best route so far ${route.mkString("→")}: $thisDistance steps",
+            route.indices.dropRight(1).flatMap(i => paths((route(i), route(i + 1)))).map(p => (p.x, p.y)))
           println(route.toString() + ": " + thisDistance)
           minDistance = thisDistance
         }

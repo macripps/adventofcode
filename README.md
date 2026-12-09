@@ -133,7 +133,7 @@ Each state name gets a colour and a legend entry, and `path` is drawn along
 the edges in order. `graph` also takes `directed = true` (laid out in layers,
 inputs first) and `labels` shown beside node names, such as each gate's
 operation. Undirected graphs get a force layout. Hover over a node for its
-name, label, state and degree. 2021 day 12 (cave paths), 2024 day 23 (the LAN
+name, label, state and degree. 2021 day 12 (cave paths), 2026 day 6 (walking in from the corners of a square mesh), 2024 day 23 (the LAN
 clique search) and 2024 day 24 (checking the adder's gates) are wired up as
 examples.
 

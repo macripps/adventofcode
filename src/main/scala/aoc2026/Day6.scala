@@ -32,6 +32,11 @@ class Day6 extends NewDay(2026, 6) {
         links.count { y => y._1 == x } == 2
       }
       val squareSize = Math.sqrt(ids.size).toInt
+      viz.graph(ids.map(_.toString), links.filter(l => l._1 < l._2).map(l => l._1.toString -> l._2.toString))
+      val reached = mutable.Map[Int, String]()
+      def show(label: String, frontier: Iterable[Int] = Nil, here: Iterable[Int] = Nil): Unit =
+        viz.nodes((reached ++ corners.map(_ -> "corner") ++ here.map(_ -> "visited") ++ frontier.map(_ -> "frontier"))
+          .map { case (k, v) => k.toString -> v }, label = label)
       val stepsAway = corners.map { c =>
         var dist = 1
         val visited = mutable.Set[Int]()
@@ -41,10 +46,13 @@ class Day6 extends NewDay(2026, 6) {
           visited ++= toVisit
           toVisit = next.map(_._2)
           dist = dist + 1
+          show(s"from corner $c: distance $dist", toVisit, visited)
         }
+        visited.foreach(v => reached.getOrElseUpdate(v, "reached"))
         toVisit
       }
       val sameDist = stepsAway.fold(ids)((a, b) => a.intersect(b))
+      show("equidistant from every corner", here = Nil, frontier = sameDist)
       sameDist.head
     }
   }

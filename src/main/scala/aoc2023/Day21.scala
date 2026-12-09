@@ -18,12 +18,16 @@ class Day21 extends NewDay(2023, 21) {
         }
       }
       var pts = Set(start)
+      val cells = grid.map(_.clone())
       (1 to 64).foreach { i =>
+        pts.foreach(p => cells(p.y)(p.x) = '.')
         pts = pts.flatMap { pt =>
           pt.neighbours.filter { p =>
             grid(p.y)(p.x) != '#'
           }
         }
+        pts.foreach(p => cells(p.y)(p.x) = 'O')
+        viz.grid(cells, s"step $i: ${pts.size} plots")
       }
       pts.size
     }
@@ -66,11 +70,20 @@ class Day21 extends NewDay(2023, 21) {
         Point(x % n, y % n)
       }
 
+      // The tiled garden over the furthest the flood reaches, so the view stays put:
+      // rocks, every plot reached so far, and the frontier. (Plots reachable on a
+      // given step alternate by parity, which would redraw nearly everything per frame.)
+      val reach = (r + 2 * n + 1).toInt
+      val rocks = for (y <- start.y - reach to start.y + reach; x <- start.x - reach to start.x + reach
+                       if !sparse.contains(modp(Point(x, y)))) yield Point(x, y)
+      val reached = mutable.Set(start)
       (1L to r + 2 * n + 1).foreach { c =>
         val old = news
         news = news.flatMap(_.neighbours.filter { np => !visited.contains(np) && sparse.contains(modp(np)) })
         visited = old
         cache(c) = news.size + (if (c > 1) cache(c - 2) else 0)
+        reached ++= news
+        viz.layers(Seq("rock" -> rocks, "reached" -> reached, "frontier" -> news), label = s"step $c: ${cache(c)} plots")
 
       }
 

@@ -10,18 +10,22 @@ class Day20 extends NewDay(2024, 20) {
       val grid = ls.map(_.toCharArray)
       val start = findInGrid(grid, 'S')
       val end = findInGrid(grid, 'E')
-      val path = Search.AStarWorking[Point](start, g => g == end, p => p.neighbours.filter { c => grid(c.y)(c.x) != '#' }, _ => 1, c => c.manhattanDistanceTo(end))
+      val path = Search.AStarWorking[Point](start, g => g == end, p => p.neighbours.filter { c => grid(c.y)(c.x) != '#' }, _ => 1, c => c.manhattanDistanceTo(end)).toVector // indexed below; List lookups are linear
 
       var timeSaves = 0
+      val cells = grid.map(_.clone())
       path.indices.foreach { i =>
         val pt = path(i)
+        val exits = mutable.Buffer[Point]()
         Array(Direction.North, Direction.East, Direction.South, Direction.West).foreach { d =>
           val possibleJump = pt.go(d).go(d)
           val possibleSkip = path.indexOf(possibleJump) - 2
           if (possibleSkip >= i + 100) {
             timeSaves = timeSaves + 1
+            exits += possibleJump
           }
         }
+        showStep(cells, pt, i, exits, timeSaves)
       }
       timeSaves
     }
@@ -47,21 +51,32 @@ class Day20 extends NewDay(2024, 20) {
       val grid = ls.map(_.toCharArray)
       val start = findInGrid(grid, 'S')
       val end = findInGrid(grid, 'E')
-      val path = Search.AStarWorking[Point](start, g => g == end, p => p.neighbours.filter { c => grid(c.y)(c.x) != '#' }, _ => 1, c => c.manhattanDistanceTo(end))
+      val path = Search.AStarWorking[Point](start, g => g == end, p => p.neighbours.filter { c => grid(c.y)(c.x) != '#' }, _ => 1, c => c.manhattanDistanceTo(end)).toVector // indexed below; List lookups are linear
 
       var timeSaves = 0
       val max = 100
+      val cells = grid.map(_.clone())
       path.indices.dropRight(max).foreach { i =>
+        val exits = mutable.Buffer[Point]()
         path.indices.drop(i + max).foreach { j =>
           if (path(i).manhattanDistanceTo(path(j)) <= 20) {
             if ((j - i) - path(i).manhattanDistanceTo(path(j)) >= max) {
               timeSaves = timeSaves + 1
+              exits += path(j)
             }
           }
         }
+        showStep(cells, path(i), i, exits, timeSaves)
       }
       timeSaves
     }
+  }
+
+  /** The track with a trail behind the racer, and the cheat exits worth taking from here. */
+  private[this] def showStep(cells: Array[Array[Char]], pt: Point, i: Int, exits: Iterable[Point], total: Int): Unit = {
+    cells(pt.y)(pt.x) = 'o'
+    viz.metric("cheats worth taking", total)
+    viz.grid(cells, s"picosecond $i: ${exits.size} cheats from here, $total so far", (pt +: exits.toSeq).map(p => (p.x, p.y)))
   }
 
   private[this] def findInGrid(grid: Array[Array[Char]], ch: Char): Point = {

@@ -64,8 +64,14 @@ class Day20 extends NewDay(2021, 20) {
     var minY = 0
     var maxX = image(0).length
     var maxY = image.length
-
-    (1 to times).foreach { _ =>
+    // Drawn over the final extent throughout, so the image grows in place and the
+    // infinite background visibly flips when the enhancer lights empty space.
+    def show(label: String): Unit = {
+      val cells = Array.tabulate(image.length + 2 * times, image(0).length + 2 * times) { (r, c) => grid(Point(c - times, r - times)) }
+      viz.grid(cells, label)
+    }
+    show("start")
+    (1 to times).foreach { step =>
       minX = minX - 1
       minY = minY - 1
       maxX = maxX + 1
@@ -82,6 +88,8 @@ class Day20 extends NewDay(2021, 20) {
         }
       }
       grid = grid2
+      viz.metric("lit (inside the image)", (minY to maxY).map(y => (minX to maxX).count(x => grid(Point(x, y)) == '#')).sum)
+      show(s"step $step: background ${if (backgroundChar == '#') "lit" else "dark"}")
     }
     grid.count(_._2 == '#')
   }
