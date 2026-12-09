@@ -191,6 +191,9 @@ class Day9 extends NewDay(2026, 9) {
 
               var n: Option[Char] = None
 
+              if (leftBlocked && rightBlocked) n = Some('|')
+              if (upBlocked && downBlocked) n = Some('-')
+
               if (leftBlocked && upBlocked && rightFree && downFree) n = Some('F')
               if (rightBlocked && upBlocked && leftFree && downFree) n = Some('7')
               if (leftBlocked && downBlocked && rightFree && upFree) n = Some('L')
