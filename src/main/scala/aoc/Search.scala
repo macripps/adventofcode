@@ -62,9 +62,18 @@ object Search {
     List()
   }
 
+  /**
+   * A* search: the path from `start` to the first state satisfying `goal`, or an
+   * empty list. The path is a cheapest one when `h` never overestimates the cost
+   * still to go (it is admissible).
+   *
+   * Each queue entry keeps the priority it was added with, so the queue never
+   * looks states up in a map while comparing them; a state that's improved is
+   * queued again, and its older entries are skipped when they come out.
+   */
   def AStarWorking[A](start: A, goal: A => Boolean, neighbours: A => Iterable[A], openCost: A => Int, h: A => Int): List[A] = {
     def reconstructPath(cameFrom: mutable.Map[A, A], a: A): List[A] = {
-      val o = mutable.Buffer[A](a)
+      val o = mutable.ListBuffer[A](a)
       var current = a
       while (cameFrom.contains(current)) {
         current = cameFrom(current)
@@ -74,32 +83,23 @@ object Search {
     }
 
     val cameFrom = mutable.Map[A, A]()
-    val gScore = mutable.Map[A, Int](start -> 0).withDefaultValue(Int.MaxValue)
-    val fScore = mutable.Map[A, Int](start -> h(start)).withDefaultValue(Int.MaxValue)
+    val gScore = mutable.Map[A, Int](start -> 0)
 
-    implicit val order = new Ordering[A] {
-      override def compare(x: A, y: A): Int = fScore(y) - fScore(x)
-    }
-
-    val openQueue = mutable.PriorityQueue[A](start)
-    val openSet = mutable.Set[A](start)
+    // (f, g, state), cheapest f first.
+    val openQueue = mutable.PriorityQueue[(Int, Int, A)]((h(start), 0, start))(Ordering.by[(Int, Int, A), Int](_._1).reverse)
     while (openQueue.nonEmpty) {
-      val current = openQueue.dequeue()
-      openSet -= current
-      if (goal(current)) {
-        return reconstructPath(cameFrom, current)
-      }
+      val (_, g, current) = openQueue.dequeue()
+      if (g == gScore(current)) { // otherwise a cheaper route to it was found after this entry was queued
+        if (goal(current)) {
+          return reconstructPath(cameFrom, current)
+        }
 
-      val ns = neighbours(current)
-      ns.foreach { neighbour =>
-        val tentativeGScore = gScore(current) + openCost(neighbour)
-        if (tentativeGScore < gScore(neighbour)) {
-          cameFrom(neighbour) = current
-          gScore(neighbour) = tentativeGScore
-          fScore(neighbour) = tentativeGScore + h(neighbour)
-          if (!openSet.contains(neighbour)) {
-            openQueue.addOne(neighbour)
-            openSet.addOne(neighbour)
+        neighbours(current).foreach { neighbour =>
+          val tentativeGScore = g + openCost(neighbour)
+          if (tentativeGScore < gScore.getOrElse(neighbour, Int.MaxValue)) {
+            cameFrom(neighbour) = current
+            gScore(neighbour) = tentativeGScore
+            openQueue.enqueue((tentativeGScore + h(neighbour), tentativeGScore, neighbour))
           }
         }
       }

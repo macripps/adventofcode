@@ -29,6 +29,7 @@ class Day24 extends NewDay(2016, 24) {
         paths((xs(1), xs.head)) = path.reverse
         viz.grid(grid, s"shortest path ${xs.head} to ${xs(1)}: ${path.length - 1} steps", path.map(p => (p.x, p.y)))
       }
+      viz.mark("all shortest paths found")
       val distances = ptDistances.result()
       var minDistance = Int.MaxValue
       (1 to locations.keys.max).permutations.foreach { order =>
@@ -44,6 +45,7 @@ class Day24 extends NewDay(2016, 24) {
           minDistance = thisDistance
         }
       }
+      viz.mark(s"best route: $minDistance steps")
       minDistance.toString
     }
   }
@@ -74,6 +76,7 @@ class Day24 extends NewDay(2016, 24) {
         paths((xs(1), xs.head)) = path.reverse
         viz.grid(grid, s"shortest path ${xs.head} to ${xs(1)}: ${path.length - 1} steps", path.map(p => (p.x, p.y)))
       }
+      viz.mark("all shortest paths found")
       val distances = ptDistances.result()
       var minDistance = Int.MaxValue
       (1 to locations.keys.max).permutations.foreach { order =>
@@ -89,6 +92,7 @@ class Day24 extends NewDay(2016, 24) {
           minDistance = thisDistance
         }
       }
+      viz.mark(s"best route: $minDistance steps")
       minDistance.toString
     }
   }

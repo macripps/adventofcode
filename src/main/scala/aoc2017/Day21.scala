@@ -100,7 +100,10 @@ class Day21 extends NewDay(2017, 21) {
 
       grid = Grid(nc)
       viz.metric("lit pixels", grid.count)
-      if (newSize <= MaxShown) viz.grid(nc, s"round $round: ${newSize}×$newSize, ${grid.count} lit")
+      if (newSize <= MaxShown) {
+        viz.grid(nc, s"round $round: ${newSize}×$newSize, ${grid.count} lit")
+        viz.mark(s"round $round: ${newSize}×$newSize")
+      }
     }
 
     grid.count.toString

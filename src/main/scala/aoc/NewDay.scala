@@ -18,6 +18,7 @@ abstract class NewDay(year: Int, day: Int) extends App with AdventDSL {
   val vizFrames = flag("viz.frames", 10000, "most frames kept per part when -viz.every is 0")
   val vizHold = flag("viz.hold", true, "keep serving the viewer after the run finishes, until Ctrl-C")
   val vizOpen = flag("viz.open", true, "open the viewer in the browser")
+  val vizTests = flag("viz.tests", false, "with -viz, also record each test case, as its own part in the viewer")
 
   init {
     val telemetry = Telemetry.init(Attributes.of(Telemetry.Year, year.toString, Telemetry.Day, day.toString))
@@ -49,7 +50,8 @@ abstract class NewDay(year: Int, day: Int) extends App with AdventDSL {
 
   /**
    * Where solutions send grids to visualise: `viz.grid(grid, highlight = Seq(pos))`.
-   * Does nothing unless the day is run with `-viz`, and is always off during tests.
+   * Does nothing unless the day is run with `-viz`, and is off during tests unless
+   * `-viz.tests` is also given.
    */
   protected[this] def viz: Viz = currentViz
   private[this] var currentViz: Viz = Viz.Off
@@ -89,20 +91,14 @@ abstract class NewDay(year: Int, day: Int) extends App with AdventDSL {
       if (executes.contains(part) && parts().contains(part)) {
         val partSpan = Span.current()
         val testsPass = phase(part, "tests") {
-          runTests(part)
+          runTests(part, recorder.filter(_ => vizTests()))
         }
+        if (!testsPass && recorder.isDefined && !vizTests())
+          info(s"viz: part $part tests failed, so it wasn't run; add -viz.tests to record the test cases")
 
         if (testsPass) {
           val result = phase(part, "execute") {
-            recorder.foreach { r =>
-              r.section(s"$year day $day part $part")
-              currentViz = r
-            }
-            try executes(part)(input)
-            finally {
-              recorder.foreach(_.flush())
-              currentViz = Viz.Off
-            }
+            recording(recorder, s"$year day $day part $part")(executes(part)(input))
           }
           partSpan.setAttribute(Telemetry.Answer, result.toString)
           info(String.format("%d.%d.%d: %s", year, day, part, result.toString))
@@ -125,7 +121,20 @@ abstract class NewDay(year: Int, day: Int) extends App with AdventDSL {
     }
   }
 
-  private[this] def runTests(part: Int): Boolean = {
+  /** Runs f with viz recording into a new section titled `title`, if there's a recorder. */
+  private[this] def recording[T](recorder: Option[Viz.Recorder], title: String)(f: => T): T = recorder match {
+    case None => f
+    case Some(r) =>
+      r.section(title)
+      currentViz = r
+      try f
+      finally {
+        r.flush()
+        currentViz = Viz.Off
+      }
+  }
+
+  private[this] def runTests(part: Int, recorder: Option[Viz.Recorder]): Boolean = {
     !testCases.contains(part) || {
       var passed = 0L
       var failed = 0L
@@ -133,7 +142,7 @@ abstract class NewDay(year: Int, day: Int) extends App with AdventDSL {
         debug.let(true) {
           testCases(part).zipWithIndex.forall { case ((inputs, expected), i) =>
             trace(s"testcase_$i") {
-              val result = executes(part)(inputs)
+              val result = recording(recorder, s"$year day $day part $part test ${i + 1}")(executes(part)(inputs))
               val testPass = result == expected
               val span = Span.current()
               span.setAttribute(Telemetry.Expected, String.valueOf(expected))

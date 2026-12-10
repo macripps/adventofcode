@@ -147,6 +147,15 @@ sealed trait Viz {
   def tick(label: String = ""): Unit
 
   /**
+   * Bookmarks this moment: records the latest state offered as a frame named
+   * `name`, whatever sampling would have done. The viewer lists the bookmarks
+   * and jumps between them. Thinning keeps bookmarked frames, unless they are
+   * more than a quarter of the part's frames. Does nothing before the first
+   * frame of a part.
+   */
+  def mark(name: String): Unit
+
+  /**
    * Records a number to chart over time: queue size, best so far, cells left.
    * Unlike frames, every call is kept; a long series is merged into buckets
    * (keeping each bucket's min, max and last value) so it stays under
@@ -433,6 +442,7 @@ object Viz {
     override def shapes(shapes: => Seq[Shape], label: String, highlight: Iterable[String]): Unit = set(shapeFrameJson(shapes, highlight))
     override def panel(name: String): Viz = r.panel(name)
     override def tick(label: String): Unit = r.tick(label)
+    override def mark(name: String): Unit = r.mark(name)
     override protected def recordMetric(name: String, value: Double): Unit = r.metric(name, value)
     override def section(title: String): Unit = r.section(title)
     override def flush(): Unit = r.flush()
@@ -452,6 +462,7 @@ object Viz {
     override def shapes(shapes: => Seq[Viz.Shape], label: String, highlight: Iterable[String]): Unit = ()
     override def panel(name: String): Viz = this
     override def tick(label: String): Unit = ()
+    override def mark(name: String): Unit = ()
     override protected def recordMetric(name: String, value: Double): Unit = ()
     override def section(title: String): Unit = ()
     override def flush(): Unit = ()
@@ -475,6 +486,7 @@ object Viz {
     val meta: String, // keyframes only: extra JSON fields saying how to read the cells ("" for a plain grid)
     val extra: String, // every frame: full state that isn't cells, such as bars or a ring, as a JSON object ("" for none)
     val panels: String, // every frame: side panels' states, as a JSON object keyed by panel name ("" for none)
+    val mark: String = "", // a bookmark's name ("" for none)
   ) {
     def isKey: Boolean = rows != null
 
@@ -507,6 +519,7 @@ object Viz {
       }
       if (extra.nonEmpty) sb.append(",\"x\":").append(extra)
       if (panels.nonEmpty) sb.append(",\"p\":").append(panels)
+      if (mark.nonEmpty) { sb.append(",\"mk\":"); str(sb, mark) }
       if (label.nonEmpty) {
         sb.append(",\"label\":")
         str(sb, label)
@@ -648,6 +661,7 @@ object Viz {
     private[this] var pendingStep = 0L
     private[this] var pendingClock = 0L
     private[this] var pendingRecorded = true
+    private[this] var pendingMark = "" // set by mark(): the next frame recorded carries it, even if nothing changed
 
     // The graph of the current section: node numbers, and state names numbered as first seen.
     private[this] var nodeIndex: Map[String, Int] = Map.empty
@@ -735,6 +749,16 @@ object Viz {
       offerX(label, () => shapeFrameJson(shapes, highlight))
     override def tick(label: String): Unit = offerX(label, () => "{}")
 
+    // A frame of its own rather than a name added to the last one, which the
+    // viewer may already have fetched.
+    override def mark(name: String): Unit = synchronized {
+      if (pending != null) {
+        pendingMark = name
+        record()
+        pendingMark = ""
+      }
+    }
+
     // Side panels: each one's latest state, as a function giving its JSON, read
     // when a frame is kept. Calls on panels don't make frames of their own.
     private[this] val panels = mutable.LinkedHashMap[String, () => String]()
@@ -805,7 +829,7 @@ object Viz {
       val millis = (System.nanoTime() - start) / 1000000
       if (forceKey || !sameShape(prev, cells) || meta != prevMeta || sinceKey >= KeyframeEvery) {
         prev = cells.map(_.clone())
-        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, prev.map(_.clone()), null, pendingLabel, highlight, meta, extra, panelsNow)
+        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, prev.map(_.clone()), null, pendingLabel, highlight, meta, extra, panelsNow, pendingMark)
         prevMeta = meta
         sinceKey = 0
         forceKey = false
@@ -826,8 +850,8 @@ object Viz {
           y += 1
         }
         val d = delta.result()
-        if (d.isEmpty && pendingLabel == prevLabel && extra == prevExtra && panelsNow == prevPanels && java.util.Arrays.equals(highlight, prevHighlight)) return // nothing new
-        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, null, d, pendingLabel, highlight, "", extra, panelsNow)
+        if (pendingMark.isEmpty && d.isEmpty && pendingLabel == prevLabel && extra == prevExtra && panelsNow == prevPanels && java.util.Arrays.equals(highlight, prevHighlight)) return // nothing new
+        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, null, d, pendingLabel, highlight, "", extra, panelsNow, pendingMark)
         sinceKey += 1
       }
       prevLabel = pendingLabel
@@ -849,6 +873,11 @@ object Viz {
       val changed = mutable.LinkedHashSet[(Int, Int)]() // cells touched since the last kept frame
       val out = ArrayBuffer[Frame]()
       var outSinceKey = 0
+      // Bookmarked frames are kept, unless there are so many that keeping them
+      // would stop thinning from shrinking the section; then a dropped bookmark
+      // moves to the next kept frame that has none.
+      val keepMarks = section.count(_.mark.nonEmpty) <= section.length / 4
+      var carried = ""
       section.zipWithIndex.foreach { case (f, i) =>
         if (f.isKey) {
           if (state == null || !sameShape(state, f.rows) || f.meta != meta) needKey = true
@@ -863,17 +892,20 @@ object Viz {
             j += 3
           }
         }
-        val keep = i == 0 || i % 2 == 0 || i == section.length - 1
+        if (f.mark.nonEmpty) carried = f.mark
+        val keep = i == 0 || i % 2 == 0 || i == section.length - 1 || (keepMarks && f.mark.nonEmpty)
         if (keep) {
+          val mark = if (f.mark.nonEmpty) f.mark else carried
+          carried = ""
           if (out.isEmpty || needKey || outSinceKey >= KeyframeEvery) {
-            out += new Frame(f.step, f.clock, f.millis, f.section, state.map(_.clone()), null, f.label, f.highlight, meta, f.extra, f.panels)
+            out += new Frame(f.step, f.clock, f.millis, f.section, state.map(_.clone()), null, f.label, f.highlight, meta, f.extra, f.panels, mark)
             outSinceKey = 0
             needKey = false
           } else {
             val d = new Array[Int](changed.size * 3)
             var j = 0
             changed.foreach { case (x, y) => d(j) = x; d(j + 1) = y; d(j + 2) = state(y)(x).toInt; j += 3 }
-            out += new Frame(f.step, f.clock, f.millis, f.section, null, d, f.label, f.highlight, "", f.extra, f.panels)
+            out += new Frame(f.step, f.clock, f.millis, f.section, null, d, f.label, f.highlight, "", f.extra, f.panels, mark)
             outSinceKey += 1
           }
           changed.clear()
@@ -883,7 +915,8 @@ object Viz {
       frames ++= out
       sinceKey = outSinceKey
       if (state != null) { prev = state.map(_.clone()); prevMeta = meta } // what the kept frames now leave
-      stride *= 2
+      // Capped: bookmarks record whatever the stride, so it can be doubled many times.
+      if (stride < (1 << 30)) stride *= 2
       epoch += 1
     }
 
@@ -1041,8 +1074,16 @@ object Viz {
     def hold(): Unit = stopped.await()
     def stop(): Unit = { http.stop(0); stopped.countDown() }
 
+    // Under `bazel run`, read the page from the source tree on every request, so edits
+    // to index.html show on reload without restarting; otherwise use the bundled copy.
+    private[this] val sourcePage: Option[java.nio.file.Path] =
+      sys.env.get("BUILD_WORKSPACE_DIRECTORY")
+        .map(java.nio.file.Paths.get(_, "src/main/resources/aoc/viz/index.html"))
+        .filter(java.nio.file.Files.isRegularFile(_))
+
     private[this] def page(ex: HttpExchange): Unit = {
-      val in = getClass.getResourceAsStream("/aoc/viz/index.html")
+      val in = sourcePage.map(java.nio.file.Files.newInputStream(_))
+        .getOrElse(getClass.getResourceAsStream("/aoc/viz/index.html"))
       if (in == null) respond(ex, 500, "text/plain", "viewer page missing from the classpath".getBytes(StandardCharsets.UTF_8))
       else try respond(ex, 200, "text/html; charset=utf-8", in.readAllBytes()) finally in.close()
     }

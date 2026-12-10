@@ -395,4 +395,58 @@ class VizBarsRingTest extends AnyFunSuite {
       assert(l.contains(s"\"values\":[$step]"))
     }
   }
+
+  private def marks(lines: Seq[String]) = lines.flatMap(l => "\"mk\":\"([^\"]*)\"".r.findFirstMatchIn(l).map(_.group(1)))
+  private def grid(i: Int) = Array(i.toString.toCharArray)
+
+  test("a bookmark records the latest state, even one sampling skipped") {
+    val lines = record(10, 1000) { v =>
+      (1 to 3).foreach(i => v.grid(grid(i), label = s"step $i"))
+      v.mark("after three")
+    }
+    assert(lines.size === 1)
+    assert(lines(0).contains("\"label\":\"step 3\""))
+    assert(marks(lines) === Seq("after three"))
+  }
+
+  test("a bookmark makes a frame of its own even when nothing changed") {
+    val lines = record(1, 1000) { v =>
+      v.grid(grid(1), label = "one")
+      v.mark("a")
+      v.mark("b")
+    }
+    assert(lines.size === 3)
+    assert(marks(lines) === Seq("a", "b"))
+  }
+
+  test("a bookmark before the first frame of a part does nothing") {
+    val lines = record(1, 1000) { v => v.mark("early"); v.grid(grid(1)) }
+    assert(marks(lines).isEmpty)
+  }
+
+  test("bookmarks on panels mark the main recording") {
+    val lines = record(1, 1000) { v => v.tick(); v.panel("p").mark("from a panel") }
+    assert(marks(lines) === Seq("from a panel"))
+  }
+
+  test("thinning keeps bookmarked frames") {
+    val lines = record(0, 40) { v =>
+      (1 to 400).foreach { i =>
+        v.grid(grid(i), label = s"step $i")
+        if (i % 50 == 0) v.mark(s"pass ${i / 50}")
+      }
+    }
+    assert(lines.size <= 41)
+    assert(marks(lines) === (1 to 8).map(n => s"pass $n"))
+    lines.filter(_.contains("\"mk\"")).foreach { l =>
+      val n = "\"mk\":\"pass ([0-9]+)\"".r.findFirstMatchIn(l).get.group(1).toInt
+      assert(l.contains(s"\"label\":\"step ${n * 50}\""))
+    }
+  }
+
+  test("a bookmark on every frame doesn't stop thinning") {
+    val lines = record(0, 8) { v => (1 to 200).foreach { i => v.grid(grid(i)); v.mark(s"m$i") } }
+    assert(lines.size <= 9)
+    assert(marks(lines).nonEmpty)
+  }
 }

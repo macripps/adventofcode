@@ -230,7 +230,7 @@ Unlike frames, every `metric` call is kept. A long series is merged into
 buckets that keep their min, max and last value, so each stays under 1,024
 points and a spike is never lost; the shaded band shows a bucket's range.
 
-`viz` does nothing without `-viz`, and it's always off during tests. Each part
+`viz` does nothing without `-viz`, and it's off during tests unless you add `-viz.tests`. Each part
 starts a new section. Frames are sampled by call count, not by time, so they
 are evenly spaced through the work however fast it runs. By default every call
 is kept until a part has 10,000 frames; then every other frame is merged away
@@ -248,6 +248,7 @@ stores only the cells that changed.
 | `-viz.port` | 8099 | Viewer port; `0` picks a free one |
 | `-viz.hold` | true | Keep serving after the run until Ctrl-C |
 | `-viz.open` | true | Open the viewer in the browser |
+| `-viz.tests` | false | Also record each test case, as its own part (`part 2 test 1`); handy when a test fails, since a part whose tests fail isn't run |
 
 Each run is also saved to `viz/<year>-day<day>.jsonl.gz` (gitignored; gzip
 shrinks recordings 5–12×). To watch it again:
@@ -256,6 +257,24 @@ shrinks recordings 5–12×). To watch it again:
 bazel run //src/main/scala/aoc:viz -- viz/2026-day9.jsonl.gz
 ```
 
+The viewer shows one part at a time: the slider, counter and play cover the
+current part, and the Part picker (or PageUp / PageDown) switches between them.
+
+To bookmark a moment, such as the end of each round, call `viz.mark` after the
+frame:
+
+```scala
+viz.grid(next, s"round $round")
+viz.mark(s"round $round")
+```
+
+It records the latest state as a frame of its own, even if sampling skipped
+it, and thinning keeps it (unless a part has more bookmarks than a quarter of
+its frames). The viewer draws a tick under the slider for each bookmark in the
+part, lists them in the Bookmark picker, and jumps between them with its
+buttons or `[` / `]`. 2017 day 21 marks each round, and 2016 day 24 marks the
+end of its path search and its best route.
+
 You can also drop the file onto an open viewer page. Older plain `.jsonl`
 recordings still replay, and naming one that has since been gzipped finds the
 `.gz`. Big recordings can be trimmed with `-viz.frames`: 2017 day 22's
@@ -263,7 +282,9 @@ recordings still replay, and naming one that has since been gzipped finds the
 minutes at the default.
 
 The code is in [`Viz.scala`](src/main/scala/aoc/Viz.scala) and the viewer page
-in [`src/main/resources/aoc/viz/index.html`](src/main/resources/aoc/viz/index.html).
+in [`src/main/resources/aoc/viz/index.html`](src/main/resources/aoc/viz/index.html).. Under
+`bazel run` the server reads the page from the source tree on every load, so
+edits to it show when you reload the browser, without restarting the run.
 
 ## Automation
 

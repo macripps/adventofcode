@@ -25,3 +25,11 @@ scala_test(
         "//src/main/scala/aoc",
     ],
 )
+
+scala_test(
+    name = "SearchTest",
+    srcs = ["SearchTest.scala"],
+    deps = [
+        "//src/main/scala/aoc",
+    ],
+)
