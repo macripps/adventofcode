@@ -248,7 +248,7 @@
     "//tools/build_rules:aoc_inputs.bzl%aoc_inputs_ext": {
       "general": {
         "bzlTransitiveDigest": "sCsdrolZKAM7R0WoHD1cC7WndXAPSyTdJRchbfDX2xc=",
-        "usagesDigest": "yjje9O6afoE4OErlkGTVof/llIwYvIPYupoEuqziNIs=",
+        "usagesDigest": "sqMIqhZ0ijDYvA1r4Y2Z6MYRo1r5tp1wcYYCqzR5Qno=",
         "recordedInputs": [],
         "generatedRepoSpecs": {
           "aoc_inputs_2015": {
@@ -615,7 +615,8 @@
                 7,
                 8,
                 9,
-                10
+                10,
+                11
               ]
             }
           }
