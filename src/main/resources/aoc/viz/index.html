@@ -156,6 +156,7 @@
   <label>Colour <select id="colour">
     <option value="auto" selected>auto</option><option value="groups">by joined piece</option><option value="changes">by change</option>
   </select></label>
+  <label class="reserve" title="Follow the camera the solution sets, or show the whole picture (z)"><input type="checkbox" id="focus" checked> Zoom to focus</label>
   <label><input type="checkbox" id="follow" checked> Follow live</label>
 </footer>
 <script>
@@ -187,12 +188,13 @@
       const newSection = !state || state.section !== f.section || state.rows.length !== rows.length;
       const same = state && state.section === f.section;
       const prevX = same ? state.x : null, prevP = same ? state.p : null;
-      state = { prevX, prevP, p: f.p || null, rows, base: newSection ? rows.map(r => r.slice()) : state.base, section: f.section, label: f.label || "", hl: f.hl || [], recent: [], pts: f.pts || null, graph: f.graph || null, x: f.x || null };
+      state = { prevX, prevP, p: f.p || null, rows, base: newSection ? rows.map(r => r.slice()) : state.base, section: f.section, label: f.label || "", hl: f.hl || [], recent: [], pts: f.pts || null, graph: f.graph || null, x: f.x || null, fc: f.fc || null };
     } else {
       const recent = [];
       for (const [x, y, c] of f.d) { state.rows[y][x] = c; recent.push([x, y]); }
       state.label = f.label || "";
       state.hl = f.hl || [];
+      state.fc = f.fc || null;
       state.recent = recent;
       state.prevX = state.x;
       state.x = f.x || null;
@@ -349,10 +351,51 @@
     if (state.graph) { fitGraph(); return; }
     const h = state.rows.length, w = Math.max(...state.rows.map(r => r.length), 1);
     const pad = 16 * (window.devicePixelRatio || 1);
-    view.scale = Math.max(0.5, Math.min((area.w - 2 * pad) / w, (area.h - 2 * pad) / h));
-    view.ox = (area.w - w * view.scale) / 2;
-    view.oy = (area.h - h * view.scale) / 2;
+    const box = focusBox();
+    const [bx, by, bw, bh] = box ? [box[0], box[1], box[2] - box[0] + 1, box[3] - box[1] + 1] : [0, 0, w, h];
+    view.scale = Math.max(0.5, Math.min((area.w - 2 * pad) / bw, (area.h - 2 * pad) / bh));
+    view.ox = (area.w - bw * view.scale) / 2 - bx * view.scale;
+    view.oy = (area.h - bh * view.scale) / 2 - by * view.scale;
     view.fitted = true;
+  }
+  // The frame's viz.focus box in cells (points pictures give puzzle coordinates), if the viewer is following it.
+  function focusBox() {
+    const fc = state && state.fc;
+    if (!fc || !$("focus").checked || !view.auto) return null;
+    if (!state.pts) return fc;
+    const [ox, oy] = state.pts.o, sc = state.pts.s;
+    return [Math.floor((fc[0] - ox) / sc), Math.floor((fc[1] - oy) / sc), Math.floor((fc[2] - ox) / sc), Math.floor((fc[3] - oy) / sc)];
+  }
+
+  // ---- camera moves ------------------------------------------------------------
+  // When the focus moves between neighbouring frames, the camera flies there:
+  // zoom eases geometrically while the point at the centre moves in a line, so
+  // a deep zoom doesn't rush. A focus marked cut (a new picture) jumps instead.
+  let flight = null; // { from, to: { scale, ox, oy }, t0, dur }
+  function refit(fly) {
+    const from = { scale: view.scale, ox: view.ox, oy: view.oy }, wasFitted = view.fitted;
+    fit();
+    const to = { scale: view.scale, ox: view.ox, oy: view.oy };
+    flight = null;
+    if (!fly || !wasFitted || !(from.scale > 0) || (state && (state.x || state.graph))) return;
+    if (Math.abs(to.scale / from.scale - 1) < 1e-6 && Math.abs(to.ox - from.ox) < 0.5 && Math.abs(to.oy - from.oy) < 0.5) return;
+    Object.assign(view, from);
+    // Long enough to follow, short enough to finish before the next frame while playing.
+    const dur = playing ? Math.min(700, 0.85 * 1000 / +$("speed").value) : 600;
+    flight = { from, to, t0: performance.now(), dur };
+    requestAnimationFrame(flyStep);
+  }
+  function flyStep(now) {
+    if (!flight) return;
+    const { from, to } = flight;
+    const t = Math.min(1, (now - flight.t0) / flight.dur), e = t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2;
+    const cx = v => (area.w / 2 - v.ox) / v.scale, cy = v => (area.h / 2 - v.oy) / v.scale;
+    const s = from.scale * (to.scale / from.scale) ** e;
+    const wx = cx(from) + (cx(to) - cx(from)) * e, wy = cy(from) + (cy(to) - cy(from)) * e;
+    view.scale = s; view.ox = area.w / 2 - wx * s; view.oy = area.h / 2 - wy * s;
+    draw();
+    if (t < 1) requestAnimationFrame(flyStep);
+    else { flight = null; Object.assign(view, to); draw(); }
   }
 
   // ---- points pictures -------------------------------------------------------
@@ -1512,12 +1555,19 @@
   function show(i) {
     if (!frames.length) return;
     i = Math.max(0, Math.min(frames.length - 1, i));
+    const before = state ? { section: state.section, fc: JSON.stringify(state.fc) } : null, from = shown;
     stateFor(i);
     shown = i;
     $("stage").classList.toggle("captioned", labelled.has(state.section));
     $("empty").style.display = "none";
-    if (!view.fitted || view.auto) fit();
+    const moved = before && before.section === state.section && before.fc !== JSON.stringify(state.fc);
+    if (moved && view.auto) {
+      // Fly only between neighbouring frames, and not into a cut (going forwards) or out of one (going back).
+      const later = frames[Math.max(from, i)], cut = later && later.fc && later.fc[4] === 1;
+      refit(Math.abs(i - from) === 1 && !cut);
+    } else if (!view.fitted || view.auto) { if (!flight) fit(); }
     draw();
+    $("focus").parentElement.classList.toggle("reserve", !state.fc);
     const [start, end] = partRange(i);
     $("seek").max = end - start;
     $("seek").value = i - start;
@@ -1756,7 +1806,8 @@
     else if (e.key === "]") jumpToMark(1);
     else if (e.key === "PageDown") { e.preventDefault(); jumpToPart(partAt(shown) + 1); }
     else if (e.key === "PageUp") { e.preventDefault(); const k = partAt(shown); jumpToPart(shown > parts[k].start ? k : k - 1); }
-    else if (e.key === "f") { view.fitted = false; view.auto = true; fit(); draw(); }
+    else if (e.key === "f") { view.fitted = false; view.auto = true; flight = null; fit(); draw(); }
+    else if (e.key === "z") { $("focus").checked = !$("focus").checked; $("focus").onchange(); }
   });
 
   // Zoom with the wheel, pan by dragging, double-click to fit.
@@ -1770,6 +1821,7 @@
     view.oy = my - (my - view.oy) * ns / view.scale;
     view.scale = ns;
     view.auto = false;
+    flight = null;
     draw();
   }, { passive: false });
   let drag = null;
@@ -1780,7 +1832,7 @@
     if (drag) {
       view.ox = drag.ox + (e.clientX - drag.x) * dpr;
       view.oy = drag.oy + (e.clientY - drag.y) * dpr;
-      if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 2) view.auto = false;
+      if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 2) { view.auto = false; flight = null; }
       draw();
     }
     const tip = $("tip");
@@ -1831,7 +1883,9 @@
     } else tip.style.display = "none";
   });
   canvas.addEventListener("pointerleave", () => $("tip").style.display = "none");
-  canvas.addEventListener("dblclick", () => { view.fitted = false; view.auto = true; fit(); draw(); });
+  canvas.addEventListener("dblclick", () => { view.fitted = false; view.auto = true; flight = null; fit(); draw(); });
+  // Back to following the camera, flying to the focus or out to the whole picture.
+  $("focus").onchange = () => { view.auto = true; refit(true); draw(); $("focus").blur(); };
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { draw(); drawCharts(); });
   new ResizeObserver(drawCharts).observe($("charts"));
   $("colour").onchange = draw;

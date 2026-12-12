@@ -143,6 +143,22 @@ sealed trait Viz {
    */
   def panel(name: String): Viz
 
+  /**
+   * Points the viewer's camera at a box for the frames offered from now on:
+   * (x0, y0) to (x1, y1) inclusive, in grid cells, or in puzzle coordinates for
+   * [[points]] and [[layers]]. Between neighbouring frames the viewer flies from
+   * one focus to the next; give `cut` when the picture itself changes (a new
+   * level, say) to jump there instead. The viewer follows the focus until the
+   * user zooms or pans (f or a double-click goes back to following), and
+   * "Zoom to focus" in its footer (or z) switches between the focus and the
+   * whole picture. Grids and points only; cleared by [[unfocus]] and at each
+   * [[section]].
+   */
+  def focus(x0: Long, y0: Long, x1: Long, y1: Long, cut: Boolean = false): Unit
+
+  /** Drops the [[focus]], so the viewer shows the whole picture again. */
+  def unfocus(): Unit
+
   /** Offers a frame with no main picture, for runs that only draw [[panel]]s. */
   def tick(label: String = ""): Unit
 
@@ -440,6 +456,9 @@ object Viz {
       set(rangesJson(rows, highlight, domain))
     override def backdrop(shapes: Seq[Shape]): Unit = r.setBackdrop(Some(name), shapes)
     override def shapes(shapes: => Seq[Shape], label: String, highlight: Iterable[String]): Unit = set(shapeFrameJson(shapes, highlight))
+    override def focus(x0: Long, y0: Long, x1: Long, y1: Long, cut: Boolean): Unit =
+      throw new UnsupportedOperationException(s"panel $name: focus only moves the main picture's camera")
+    override def unfocus(): Unit = ()
     override def panel(name: String): Viz = r.panel(name)
     override def tick(label: String): Unit = r.tick(label)
     override def mark(name: String): Unit = r.mark(name)
@@ -460,6 +479,8 @@ object Viz {
     override def ranges(rows: => Seq[(String, Iterable[(Long, Long)])], label: String, highlight: Iterable[String], domain: Option[(Long, Long)]): Unit = ()
     override def backdrop(shapes: Seq[Viz.Shape]): Unit = ()
     override def shapes(shapes: => Seq[Viz.Shape], label: String, highlight: Iterable[String]): Unit = ()
+    override def focus(x0: Long, y0: Long, x1: Long, y1: Long, cut: Boolean): Unit = ()
+    override def unfocus(): Unit = ()
     override def panel(name: String): Viz = this
     override def tick(label: String): Unit = ()
     override def mark(name: String): Unit = ()
@@ -487,6 +508,7 @@ object Viz {
     val extra: String, // every frame: full state that isn't cells, such as bars or a ring, as a JSON object ("" for none)
     val panels: String, // every frame: side panels' states, as a JSON object keyed by panel name ("" for none)
     val mark: String = "", // a bookmark's name ("" for none)
+    val focus: String = "", // the camera box from viz.focus, as a JSON array ("" for none)
   ) {
     def isKey: Boolean = rows != null
 
@@ -520,6 +542,7 @@ object Viz {
       if (extra.nonEmpty) sb.append(",\"x\":").append(extra)
       if (panels.nonEmpty) sb.append(",\"p\":").append(panels)
       if (mark.nonEmpty) { sb.append(",\"mk\":"); str(sb, mark) }
+      if (focus.nonEmpty) sb.append(",\"fc\":").append(focus)
       if (label.nonEmpty) {
         sb.append(",\"label\":")
         str(sb, label)
@@ -652,6 +675,8 @@ object Viz {
     private[this] var prevPanels = ""
     private[this] var prevHighlight: Array[Int] = Array.empty
     private[this] var prevMeta = ""
+    private[this] var prevFocus = ""
+    private[this] var focusNow = "" // set by focus(); each offer takes a copy
     private[this] var pointsView = new PointsView
 
     // The latest call, kept so flush() can record it: a function giving the
@@ -662,6 +687,7 @@ object Viz {
     private[this] var pendingClock = 0L
     private[this] var pendingRecorded = true
     private[this] var pendingMark = "" // set by mark(): the next frame recorded carries it, even if nothing changed
+    private[this] var pendingFocus = ""
 
     // The graph of the current section: node numbers, and state names numbered as first seen.
     private[this] var nodeIndex: Map[String, Int] = Map.empty
@@ -749,6 +775,11 @@ object Viz {
       offerX(label, () => shapeFrameJson(shapes, highlight))
     override def tick(label: String): Unit = offerX(label, () => "{}")
 
+    override def focus(x0: Long, y0: Long, x1: Long, y1: Long, cut: Boolean): Unit = synchronized {
+      focusNow = s"[${math.min(x0, x1)},${math.min(y0, y1)},${math.max(x0, x1)},${math.max(y0, y1)}${if (cut) ",1" else ""}]"
+    }
+    override def unfocus(): Unit = synchronized { focusNow = "" }
+
     // A frame of its own rather than a name added to the last one, which the
     // viewer may already have fetched.
     override def mark(name: String): Unit = synchronized {
@@ -780,6 +811,7 @@ object Viz {
       clock += 1
       pending = frame
       pendingLabel = label
+      pendingFocus = focusNow
       pendingStep = calls
       pendingClock = clock
       pendingRecorded = false
@@ -808,6 +840,7 @@ object Viz {
       nodeIndex = Map.empty
       nodeStates.clear()
       panels.clear()
+      focusNow = ""
     }
 
     override def flush(): Unit = if (pending != null && !pendingRecorded) record()
@@ -829,7 +862,7 @@ object Viz {
       val millis = (System.nanoTime() - start) / 1000000
       if (forceKey || !sameShape(prev, cells) || meta != prevMeta || sinceKey >= KeyframeEvery) {
         prev = cells.map(_.clone())
-        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, prev.map(_.clone()), null, pendingLabel, highlight, meta, extra, panelsNow, pendingMark)
+        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, prev.map(_.clone()), null, pendingLabel, highlight, meta, extra, panelsNow, pendingMark, pendingFocus)
         prevMeta = meta
         sinceKey = 0
         forceKey = false
@@ -850,13 +883,14 @@ object Viz {
           y += 1
         }
         val d = delta.result()
-        if (pendingMark.isEmpty && d.isEmpty && pendingLabel == prevLabel && extra == prevExtra && panelsNow == prevPanels && java.util.Arrays.equals(highlight, prevHighlight)) return // nothing new
-        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, null, d, pendingLabel, highlight, "", extra, panelsNow, pendingMark)
+        if (pendingMark.isEmpty && d.isEmpty && pendingLabel == prevLabel && extra == prevExtra && panelsNow == prevPanels && pendingFocus == prevFocus && java.util.Arrays.equals(highlight, prevHighlight)) return // nothing new
+        frames += new Frame(pendingStep, pendingClock, millis, sectionTitle, null, d, pendingLabel, highlight, "", extra, panelsNow, pendingMark, pendingFocus)
         sinceKey += 1
       }
       prevLabel = pendingLabel
       prevExtra = extra
       prevPanels = panelsNow
+      prevFocus = pendingFocus
       prevHighlight = highlight
     }
 
@@ -898,14 +932,14 @@ object Viz {
           val mark = if (f.mark.nonEmpty) f.mark else carried
           carried = ""
           if (out.isEmpty || needKey || outSinceKey >= KeyframeEvery) {
-            out += new Frame(f.step, f.clock, f.millis, f.section, state.map(_.clone()), null, f.label, f.highlight, meta, f.extra, f.panels, mark)
+            out += new Frame(f.step, f.clock, f.millis, f.section, state.map(_.clone()), null, f.label, f.highlight, meta, f.extra, f.panels, mark, f.focus)
             outSinceKey = 0
             needKey = false
           } else {
             val d = new Array[Int](changed.size * 3)
             var j = 0
             changed.foreach { case (x, y) => d(j) = x; d(j + 1) = y; d(j + 2) = state(y)(x).toInt; j += 3 }
-            out += new Frame(f.step, f.clock, f.millis, f.section, null, d, f.label, f.highlight, "", f.extra, f.panels, mark)
+            out += new Frame(f.step, f.clock, f.millis, f.section, null, d, f.label, f.highlight, "", f.extra, f.panels, mark, f.focus)
             outSinceKey += 1
           }
           changed.clear()

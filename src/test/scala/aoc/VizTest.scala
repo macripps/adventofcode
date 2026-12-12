@@ -93,6 +93,32 @@ class VizPointsTest extends AnyFunSuite {
     assert(hl.isEmpty)
   }
 
+  test("focus rides on the frames offered after it, and a section clears it") {
+    val file = java.nio.file.Files.createTempFile("viz", ".jsonl")
+    val r = new Viz.Recorder(file, 1, 1000, 0)
+    try {
+      val g = Array("ab".toCharArray, "cd".toCharArray)
+      r.section("one")
+      r.grid(g, "whole")
+      r.focus(1, 1, 0, 0, cut = true)
+      r.grid(g, "same cells, new focus") // a change of focus alone is still a frame
+      r.focus(1, 0, 1, 1)
+      r.grid(g, "flying")
+      r.section("two")
+      r.grid(g, "fresh")
+      r.finish()
+      val lines = Viz.readLines(file)
+      assert(lines.size === 4)
+      assert(!lines(0).contains("\"fc\""))
+      assert(lines(1).contains("\"fc\":[0,0,1,1,1]")) // corners in either order; cut marked
+      assert(lines(2).contains("\"fc\":[1,0,1,1]"))
+      assert(!lines(3).contains("\"fc\""))
+    } finally {
+      r.stop()
+      java.nio.file.Files.deleteIfExists(file)
+    }
+  }
+
   test("thinning copes with frames that change shape") {
     val file = java.nio.file.Files.createTempFile("viz", ".jsonl")
     val r = new Viz.Recorder(file, 0, 4, 0)

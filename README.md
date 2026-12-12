@@ -210,6 +210,25 @@ zoom and pan; panels sit beside it (or below on a tall window), each fitted to
 its space. 2023 day 22 (side view), 2024 day 20 (cheats by time saved) and 2020
 day 23 (each move) are wired up as examples.
 
+### Camera
+
+A solution can point the viewer's camera at part of a grid or points picture:
+
+```scala
+viz.focus(0, 0, size - 1, size - 1, cut = true) // a new picture: jump to it whole
+viz.layers(cells, "level 9", path)
+viz.focus(x0, y0, x1, y1)                       // fly in to one block
+viz.layers(cells, "level 9: into a block", path)
+```
+
+The focus rides on every frame offered after it, until `viz.unfocus()` or the
+next section. Stepping between neighbouring frames, the viewer flies from one
+focus to the next; `cut` jumps instead, for when the picture itself changes.
+Zooming or panning by hand takes over the camera (`f` or a double-click hands
+it back), and "Zoom to focus" in the footer (or `z`) switches between the
+focus and the whole picture. 2026 day 12 zooms down the levels of the workshop
+along the shortest path.
+
 ### Charts
 
 For anything that isn't a grid, or alongside one, `viz.metric` charts a number
